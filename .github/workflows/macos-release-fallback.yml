@@ -1,0 +1,30 @@
+name: Verify A01 v0.12.6 on macOS 26
+on:
+  push:
+    branches: [a01-macos-release-0.12.6]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a31bc0a4a47c1ca1ef8ab239eed96d36b0e15f9
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.11 --frozen --extra desktop --extra calls --extra dev
+      - run: uv run --no-sync python -m playwright install chromium webkit
+      - run: uv run --no-sync python scripts/verify-desktop-setup.py
+      - run: |
+          uv run --no-sync python scripts/build_desktop.py
+          uv run --no-sync python scripts/build_dmg.py dist/A01-macOS.zip dist/A01-macOS.dmg
+          uv run --no-sync python scripts/verify-desktop-package.py --dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a01-0.12.6-verified-macos
+          path: |
+            dist/A01-macOS.zip
+            dist/A01-macOS.dmg
+          if-no-files-found: error
+          retention-days: 7
