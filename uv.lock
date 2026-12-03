@@ -737,7 +737,7 @@ wheels = [
 
 [[package]]
 name = "a01"
-version = "0.12.2"
+version = "0.12.5"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
