@@ -1,29 +1,52 @@
-name: Verify A01 v0.12.6 on macOS 26
+name: Verify the published A01 v0.12.6 DMG
 on:
+  push:
+    branches: [a01-macos-release-0.12.6]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-26
-    timeout-minutes: 35
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 1a31bc0a4a47c1ca1ef8ab239eed96d36b0e15f9
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --python 3.11 --frozen --extra desktop --extra calls --extra dev
-      - run: uv run --no-sync python -m playwright install chromium webkit
-      - run: uv run --no-sync python scripts/verify-desktop-setup.py
-      - run: |
-          uv run --no-sync python scripts/build_desktop.py
-          uv run --no-sync python scripts/build_dmg.py dist/A01-macOS.zip dist/A01-macOS.dmg
-          uv run --no-sync python scripts/verify-desktop-package.py --dmg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: a01-0.12.6-verified-macos
-          path: |
-            dist/A01-macOS.zip
-            dist/A01-macOS.dmg
-          if-no-files-found: error
-          retention-days: 7
+      - name: Verify and open the published disk image
+        run: |
+          mkdir -p dist
+          base=https://github.com/xamidjonovk/A01/releases/download/v0.12.6
+          curl --fail --location --retry 3 "$base/A01-macOS.dmg" --output dist/A01-macOS.dmg
+          curl --fail --location --retry 3 "$base/SHA256SUMS.txt" --output dist/SHA256SUMS.txt
+          (cd dist; grep '  A01-macOS.dmg$' SHA256SUMS.txt | shasum -a 256 --check)
+          hdiutil verify dist/A01-macOS.dmg
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/verify-desktop-package.py')
+          source = path.read_text()
+          # Match the installed app, which only enables native calls on Apple Silicon.
+          calls = ", '--extra', 'calls'"
+          dependency = 'import ntgcalls, webview'
+          assert source.count(calls) == 1 and source.count(dependency) == 1
+          source = source.replace(calls, '').replace(dependency, 'import webview')
+          imports = 'from personal_agent.desktop_rpc import dispatch'
+          check_office = (
+              "from io import BytesIO\n"
+              "from personal_agent.desktop_rpc import dispatch\n"
+              "document = Document()\n"
+              "document.add_paragraph('A01')\n"
+              "word = BytesIO()\n"
+              "document.save(word)\n"
+              "assert Document(word).paragraphs[0].text == 'A01'\n"
+              "presentation = Presentation()\n"
+              "presentation.slides.add_slide(presentation.slide_layouts[0])\n"
+              "slides = BytesIO()\n"
+              "presentation.save(slides)\n"
+              "assert len(Presentation(slides).slides) == 1"
+          )
+          assert source.count(imports) == 1
+          path.write_text(source.replace(imports, check_office))
+          PY
+          python3 scripts/verify-desktop-package.py --dmg
