@@ -1,0 +1,51 @@
+name: Verify A01 v0.12.7 on Intel macOS
+on:
+  push:
+    branches: ['codex/a01-v0127-macos-intel']
+permissions:
+  contents: read
+jobs:
+  mac-package:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.12.7
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          test "$(git rev-parse HEAD)" = bc5ac867298c9009c26adad27174064694d3776a
+          uv sync --python 3.11 --frozen --extra desktop --extra dev
+      - run: uv run --no-sync python -m playwright install chromium webkit
+      - name: Verify the supported Intel macOS desktop runtime
+        run: |
+          uv run --no-sync python -m pytest -q tests/test_web.py tests/test_desktop_live.py tests/test_desktop_voice_setup.py tests/test_model_and_speech_settings.py
+          uv run --no-sync python scripts/verify-web-ui.py
+          uv run --no-sync python scripts/verify-onboarding-ui.py
+          uv run --no-sync python scripts/verify-desktop-setup.py
+      - name: Build and verify the macOS disk image
+        run: |
+          uv run --no-sync python scripts/build_desktop.py
+          uv run --no-sync python scripts/build_dmg.py dist/A01-macOS.zip dist/A01-macOS.dmg
+          # The launcher installs the optional Telegram call wheels on Apple Silicon.
+          # Match the Intel launcher when probing the shared disk image on this runner.
+          uv run --no-sync python - <<'PY'
+          from pathlib import Path
+
+          path = Path('scripts/verify-desktop-package.py')
+          source = path.read_text(encoding='utf-8')
+          for original, replacement in (
+              (", '--extra', 'calls', '--extra', 'desktop'", ", '--extra', 'desktop'"),
+              ('import ntgcalls, webview', 'import webview'),
+          ):
+              assert source.count(original) == 1, original
+              source = source.replace(original, replacement)
+          path.write_text(source, encoding='utf-8')
+          PY
+          uv run --no-sync python scripts/verify-desktop-package.py --dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a01-v0127-macos-intel
+          path: |
+            dist/A01-macOS.zip
+            dist/A01-macOS.dmg
+          if-no-files-found: error
