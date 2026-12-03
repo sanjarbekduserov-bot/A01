@@ -1,0 +1,83 @@
+name: Release A01 0.12.6 from a second macOS runner
+on:
+  push:
+    branches: ['codex/a01-v0126-macos-retry']
+permissions:
+  contents: read
+jobs:
+  mac-package:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a31bc0a4a47c1ca1ef8ab239eed96d36b0e15f9
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.11 --frozen --extra desktop --extra calls --extra dev
+      - run: uv run --no-sync python -m playwright install chromium webkit
+      - run: |
+          uv run --no-sync python scripts/verify-web-ui.py
+          uv run --no-sync python scripts/verify-onboarding-ui.py
+          uv run --no-sync python scripts/verify-desktop-setup.py
+      - run: |
+          uv run --no-sync python scripts/build_desktop.py
+          uv run --no-sync python scripts/build_dmg.py dist/A01-macOS.zip dist/A01-macOS.dmg
+          uv run --no-sync python scripts/verify-desktop-package.py --dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a01-v0126-macos-retry
+          path: |
+            dist/A01-macOS.zip
+            dist/A01-macOS.dmg
+          if-no-files-found: error
+  publish:
+    needs: mac-package
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a31bc0a4a47c1ca1ef8ab239eed96d36b0e15f9
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify the Windows and Linux checks for this exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47147703326" --jq .head_sha)" = "$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47147703326/jobs?per_page=50" > "$RUNNER_TEMP/a01-jobs.json"
+          python - "$RUNNER_TEMP/a01-jobs.json" <<'PY'
+          import json
+          import sys
+          jobs = {job["name"]: job["conclusion"] for job in json.load(open(sys.argv[1]))["jobs"]}
+          for name in ("tests (windows-2025)", "tests (ubuntu-22.04)", "tests (macos-15)",
+                       "desktop-package (windows-2025)", "web-base (windows-2025)",
+                       "web-base (ubuntu-22.04)", "docker-build"):
+              assert jobs.get(name) == "success", (name, jobs.get(name))
+          PY
+          python scripts/privacy_scan.py --history
+          python scripts/build_release.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: a01-release-windows
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 47147703326
+      - uses: actions/download-artifact@v4
+        with:
+          name: a01-v0126-macos-retry
+          path: dist
+      - name: Publish the verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum A01-Setup.exe A01-Windows.zip A01-macOS.zip A01-macOS.dmg A01-source.zip > SHA256SUMS.txt
+          if gh release view v0.12.6 --json assets --jq '.assets | length' >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create v0.12.6 --verify-tag --title 'A01 v0.12.6' --generate-notes \
+            A01-Setup.exe A01-Windows.zip A01-macOS.zip A01-macOS.dmg A01-source.zip SHA256SUMS.txt
