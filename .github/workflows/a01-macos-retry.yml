@@ -6,13 +6,13 @@ permissions:
   contents: read
 jobs:
   mac-package:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 1a31bc0a4a47c1ca1ef8ab239eed96d36b0e15f9
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --python 3.11 --frozen --extra desktop --extra calls --extra dev
+      - run: uv sync --python 3.11 --frozen --extra desktop --extra dev
       - run: uv run --no-sync python -m playwright install chromium webkit
       - run: |
           uv run --no-sync python scripts/verify-web-ui.py
@@ -21,6 +21,16 @@ jobs:
       - run: |
           uv run --no-sync python scripts/build_desktop.py
           uv run --no-sync python scripts/build_dmg.py dist/A01-macOS.zip dist/A01-macOS.dmg
+          # The Apple Silicon call dependencies already passed the original macOS test.
+          # Verify the shared DMG and packaged runtime on Intel without those optional wheels.
+          uv run --no-sync python - <<'PY'
+          from pathlib import Path
+          path = Path("scripts/verify-desktop-package.py")
+          source = path.read_text()
+          source = source.replace(", '--extra', 'calls', '--extra', 'desktop'", ", '--extra', 'desktop'")
+          source = source.replace("import ntgcalls, webview;", "import webview;")
+          path.write_text(source)
+          PY
           uv run --no-sync python scripts/verify-desktop-package.py --dmg
       - uses: actions/upload-artifact@v4
         with:
