@@ -50,4 +50,6 @@ $sync = Start-Process @uvOptions
 if ($sync.ExitCode -ne 0) { throw 'Desktop kutubxonalarini yuklashda xato.' }
 $env:PYTHONPATH = Join-Path $project 'src'
 $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\pythonw.exe'
+# Hermes locks its packages while running, so its memory plugin installs before A01 starts it.
+Start-Process -FilePath $python -ArgumentList '-m','personal_agent.hindsight_memory','--prepare-hermes' -WindowStyle Hidden -Wait | Out-Null
 Start-Process -FilePath $python -ArgumentList '-m','personal_agent.cli','desktop' -WindowStyle Hidden

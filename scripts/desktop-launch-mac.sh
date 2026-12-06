@@ -43,4 +43,5 @@ fi
 uv sync --python 3.11 --frozen --no-install-project --no-dev "${extras[@]}"
 export PYTHONPATH="$PWD/src"
 cleanup
+"$UV_PROJECT_ENVIRONMENT/bin/python" -m personal_agent.hindsight_memory --prepare-hermes || true
 exec "$UV_PROJECT_ENVIRONMENT/bin/python" -m personal_agent.cli desktop

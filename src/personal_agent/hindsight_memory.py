@@ -19,6 +19,7 @@ from .setup_wizard import private_json
 
 PACKAGE = "hindsight-api-slim[local-onnx,embedded-db]==1.3.1"
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+PREPARE_ATTEMPTS = 3
 
 
 def configuration(root, create=False):
@@ -122,6 +123,68 @@ def service(root, config):
         pid_file,
         dict(pid=process.pid, created=psutil.Process(process.pid).create_time()),
     )
+
+
+def _hermes_settings(config):
+    agent_bank = "agent-" + config["bank"].removeprefix("vault-")
+    return agent_bank, dict(
+        mode="local_external",
+        api_url=f"http://127.0.0.1:{config['port']}",
+        api_key=config["key"],
+        bank_id=agent_bank,
+        recall_additional_banks=[config["bank"]],
+    )
+
+
+def prepare_hermes(root):
+    """Install Hermes' Hindsight plugin before A01 starts Hermes: a running Hermes locks its packages on Windows."""
+    from . import agent_catalog, voice_common
+
+    config = configuration(root)
+    folder = voice_common.HERMES_HOME / "hindsight"
+    plugin = voice_common.HERMES_HOME / "plugins" / "hindsight"
+    failures = folder / "a01-prepare-failures"
+    tries = int(failures.read_text()) if failures.is_file() else 0
+    # Launchers wait for this step, so an offline machine must not stall every start.
+    if not config or (folder / "a01-prepared").is_file() or tries >= PREPARE_ATTEMPTS:
+        return
+    # Installing selects the provider at once, so local settings must exist first (never cloud mode).
+    folder.mkdir(parents=True, exist_ok=True)
+    private_json(folder / "config.json", _hermes_settings(config)[1])
+    try:
+        if not plugin.is_dir():  # a kept folder is an interrupted install: finish its dependencies
+            agent_catalog.cli("plugins", "install", "--yes-deps", "--enable", "--", "hindsight", timeout=600)
+        agent_catalog.cli("pm", "install", timeout=900)
+    except ValueError:
+        shutil.rmtree(plugin, ignore_errors=True)
+        failures.write_text(str(tries + 1))
+        raise
+    finally:
+        try:
+            # connect_hermes selects it once the agent bank exists on the running server.
+            agent_catalog.cli("config", "set", "memory.provider", "")
+        except ValueError:
+            pass
+    (folder / "a01-prepared").write_text("ok")
+
+
+def connect_hermes(config):
+    """Point Hermes' own memory at this local server: its own bank, plus read-only vault recall."""
+    from . import agent_catalog, voice_common
+
+    home = voice_common.HERMES_HOME
+    if not (home / "hindsight" / "a01-prepared").is_file():
+        return False
+    agent_bank, wanted = _hermes_settings(config)
+    marker = home / "hindsight" / "a01-connected.json"
+    if marker.is_file() and json.loads(marker.read_text(encoding="utf-8")) == wanted:
+        return True
+    request({**config, "bank": agent_bank}, "PUT", "", {"name": "A01 agent"}, timeout=120)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    private_json(home / "hindsight" / "config.json", wanted)
+    agent_catalog.cli("config", "set", "memory.provider", "hindsight")
+    private_json(marker, wanted)
+    return True
 
 
 def status(root):
@@ -228,8 +291,14 @@ def sync(vault):
                     continue
                 ledger[sid] = digest
                 private_json(ledger_path, ledger)
+            try:
+                agent_memory = "ready" if connect_hermes(config) else "off"
+            except (OSError, ValueError):
+                # The vault index stays usable; the next sync retries the agent link.
+                agent_memory = "retry"
             progress(
-                "retry" if skipped else "ready", total=len(current), skipped=skipped
+                "retry" if skipped else "ready", total=len(current), skipped=skipped,
+                agent_memory=agent_memory,
             )
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             progress("retry", error=type(exc).__name__)
@@ -274,9 +343,15 @@ def launch_sync(root):
 
 
 if __name__ == "__main__":
+    import sys
     from .knowledge import Knowledge
     from filelock import Timeout
 
+    if sys.argv[1:] == ["--prepare-hermes"]:
+        from .voice_common import STATE
+
+        prepare_hermes(STATE)
+        raise SystemExit
     try:
         sync(Knowledge())
     except Timeout:
