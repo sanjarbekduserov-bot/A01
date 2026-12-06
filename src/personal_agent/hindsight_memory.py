@@ -91,7 +91,7 @@ def service(root, config):
         try:
             proc = psutil.Process(info["pid"])
             if proc.create_time() == info["created"] and proc.is_running():
-                return
+                return False
         except psutil.NoSuchProcess:
             pass
     env = {
@@ -123,6 +123,7 @@ def service(root, config):
         pid_file,
         dict(pid=process.pid, created=psutil.Process(process.pid).create_time()),
     )
+    return True
 
 
 def _hermes_settings(config):
@@ -237,7 +238,7 @@ def sync(vault):
 
         try:
             progress("starting")
-            service(root, config)
+            fresh = service(root, config)
             for attempt in range(31):
                 try:
                     request(config, "PUT", "", {"name": "A01"})
@@ -248,6 +249,12 @@ def sync(vault):
                     if attempt == 30:
                         raise
                     time.sleep(2)
+            if fresh:
+                # A cold server blocks ~20 s loading its models; pay that now, not in the owner's first chat.
+                try:
+                    request(config, "POST", "/memories/recall", {"query": "A01", "max_tokens": 1}, timeout=120)
+                except (OSError, ValueError):
+                    pass
             with vault.lock:
                 sources = vault._load()["sources"]
             current = {

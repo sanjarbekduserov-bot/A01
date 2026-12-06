@@ -98,3 +98,23 @@ def test_interrupted_install_only_finishes_dependencies(hermes, tmp_path):
     hindsight_memory.prepare_hermes(tmp_path)
     assert calls == [("pm", "install"), ("config", "set", "memory.provider", "")]
     assert hindsight_memory.connect_hermes(CONFIG) is True
+
+
+class _Vault:
+    def __init__(self, root):
+        self.root, self.lock = root, __import__("threading").Lock()
+
+    def _load(self):
+        return {"sources": {}}
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_sync_warms_a_freshly_started_server_once(tmp_path, monkeypatch, fresh):
+    calls = []
+    monkeypatch.setattr(hindsight_memory, "configuration", lambda root: CONFIG)
+    monkeypatch.setattr(hindsight_memory, "service", lambda root, config: fresh)
+    monkeypatch.setattr(hindsight_memory, "connect_hermes", lambda config: True)
+    monkeypatch.setattr(hindsight_memory, "request", lambda config, method, route, *_, **__: calls.append(route))
+    hindsight_memory.sync(_Vault(tmp_path))
+    # A cold server blocks ~20 s loading its models; pay that here, not in the owner's first chat.
+    assert calls.count("/memories/recall") == (1 if fresh else 0)

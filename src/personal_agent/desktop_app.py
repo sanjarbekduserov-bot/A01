@@ -644,6 +644,16 @@ def main():
             start, now = news_window()
             closed.wait(min(NEWS_INTERVAL, (start + timedelta(days=1) - now).total_seconds()))
     threading.Thread(target=update_local_news,daemon=True).start()
+    def hermes_gateway(*args):
+        from .agent_catalog import cli
+        try:
+            cli('gateway', *args, timeout=120)
+        except ValueError:  # best effort: a chat starts the gateway itself when this fails
+            pass
+    # A cold gateway adds ~1 min to the first chat; an ensured one has no idle exit, so stop it on close.
+    warm_gateway = threading.Thread(target=hermes_gateway, args=('ensure', '--timeout', '90'), daemon=True)
+    if CONFIG.get('ai_verified'):
+        warm_gateway.start()
     try:
         webview.start(gui='edgechromium' if sys.platform == 'win32' else None, debug=False,
                       icon=str(icon) if sys.platform in ('win32', 'darwin') else None)
@@ -664,6 +674,9 @@ def main():
         api._cameras.close()
         if api._setup:
             api._setup.close()
+        if warm_gateway.is_alive():
+            warm_gateway.join(130)  # a stop that overtakes the start would leave a gateway behind
+        hermes_gateway('stop')
         alive.clear()
         lock.release()
 
