@@ -1,0 +1,20 @@
+import re
+
+from personal_agent import onboarding
+
+UZ_SKILLS = {"uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill"}
+
+
+def test_bundled_skills_install_with_the_instance_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(onboarding, "HERMES_HOME", tmp_path)
+    monkeypatch.setattr(onboarding, "command_prefix", lambda: "A01-CLI")
+    onboarding.install_bundled_skills("uz_skills")
+    onboarding.install_bundled_skills("instagram_skills")
+    installed = {path.parent.name for path in (tmp_path / "skills").glob("*/SKILL.md")}
+    assert installed == UZ_SKILLS | {"instagram-smm", "instagram-reel-editor"}
+    for name in installed:
+        body = (tmp_path / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        front = re.match(r"---\nname: (.+)\ndescription: (.+)\n---\n", body)
+        assert front and front.group(1) == name and len(front.group(2)) <= 240
+        assert "{{A01}}" not in body
+    assert "A01-CLI hud news" in (tmp_path / "skills" / "uz-kunlik-brifing" / "SKILL.md").read_text(encoding="utf-8")
