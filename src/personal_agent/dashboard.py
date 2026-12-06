@@ -57,7 +57,7 @@ def change_job(data):
             if aware.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None)!=local or aware.utcoffset()!=local.replace(tzinfo=zone,fold=1).utcoffset():
                 raise ValueError('Bu vaqt yozgi/qishki vaqt almashishiga to‘g‘ri keladi. Boshqa vaqt tanlang')
             data={**data,'at':aware.isoformat()}
-        if data.get('kind') not in {'message','task','call'} or data.get('repeat','once') not in {'once','daily','weekly'}:raise ValueError('Reja turini tanlang')
+        if data.get('kind') not in {'message','task','call'} or data.get('repeat','once') not in {'once','daily','weekly','monthly'}:raise ValueError('Reja turini tanlang')
         if not isinstance(data.get('text',''),str) or len(data.get('text',''))>4000:raise ValueError('Matn 4000 belgidan oshmasin')
         from .agent_store import parse_at,now
         if not isinstance(data.get('at'),str) or parse_at(data['at'])<=now():raise ValueError('Kelajakdagi sana va vaqtni tanlang')

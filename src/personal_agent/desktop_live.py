@@ -96,13 +96,13 @@ def session_config(mode, voice, provider='gemini', *, cameras=False):
             {'name': 'schedule_work', 'description': 'Queue a requested Hermes background task for the specified local time. '
                  'Use for research or recurring work explicitly requested by the speaker. Report the schedule, not completion.',
              'parameters_json_schema': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'local_at': {'type': 'string', 'description': 'YYYY-MM-DDTHH:MM'},
-                 'repeat': {'type': 'string', 'enum': ['once', 'daily', 'weekly']}}, 'required': ['text', 'local_at']}},
+                 'repeat': {'type': 'string', 'enum': ['once', 'daily', 'weekly', 'monthly']}}, 'required': ['text', 'local_at']}},
             {'name': 'run_work', 'description': 'Queue an explicitly requested task to start now, such as research or writing a report. '
                  'The task appears in Vazifalar. Report the queue status, then let the owner continue speaking.',
              'parameters_json_schema': {'type': 'object', 'properties': {'text': {'type': 'string'}}, 'required': ['text']}},
             {'name': 'schedule_reminder', 'description': 'Schedule a Telegram reminder requested by the speaker. Use the configured local time.',
              'parameters_json_schema': {'type': 'object', 'properties': {'text': {'type': 'string'}, 'local_at': {'type': 'string', 'description': 'YYYY-MM-DDTHH:MM'},
-                 'repeat': {'type': 'string', 'enum': ['once', 'daily', 'weekly']}}, 'required': ['text', 'local_at']}}
+                 'repeat': {'type': 'string', 'enum': ['once', 'daily', 'weekly', 'monthly']}}, 'required': ['text', 'local_at']}}
     ])
     if mode == 'control':
         properties = {'action': {'type': 'string', 'enum': list(controls.ACTIONS)},

@@ -40,7 +40,7 @@ def main(argv=None):
     schedule = commands.add_parser("schedule")
     schedule.add_argument("--kind", choices=["call", "task", "message"], required=True)
     schedule.add_argument("--at", required=True, help="ISO datetime, e.g. 2026-11-03T09:00:00+05:00")
-    schedule.add_argument("--repeat", choices=["once", "daily", "weekly"], default="once")
+    schedule.add_argument("--repeat", choices=["once", "daily", "weekly", "monthly"], default="once")
     text = schedule.add_mutually_exclusive_group()
     text.add_argument("--text", default="")
     text.add_argument("--text-file")

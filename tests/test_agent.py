@@ -45,6 +45,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(job["status"], "scheduled")
         self.assertGreater(parse_at(job["at"]), now())
 
+    def test_monthly_repeat_keeps_the_day_of_month(self):
+        job = self.store.schedule("task", "2027-01-31T09:00:00+05:00", "Soliq muddatlari", repeat="monthly")
+        for today, expected in (("2027-02-01", "2027-02-28"), ("2027-03-01", "2027-03-31")):
+            with patch("personal_agent.agent_store.now", return_value=parse_at(today + "T10:00:00+05:00")):
+                self.store.finish(job, "done")
+            # A short month must not pull every later month back to the 28th.
+            self.assertEqual(parse_at(job["at"]).date().isoformat(), expected)
+
     def test_only_one_live_goal_per_chat(self):
         first = self.store.watch(-123, "first")
         second = self.store.watch(-123, "second")

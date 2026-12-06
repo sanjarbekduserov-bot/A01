@@ -10,6 +10,16 @@ from .database import connect
 TASHKENT = ZoneInfo(CONFIG['timezone'])
 
 
+REPEATS = ("once", "daily", "weekly", "monthly")
+
+
+def next_month(when, day):
+    """Same day next month, clamped to the month's last day (31 Jan -> 28 Feb -> 31 Mar)."""
+    year, month = (when.year + 1, 1) if when.month == 12 else (when.year, when.month + 1)
+    last = (datetime(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)).day
+    return when.replace(year=year, month=month, day=min(day, last))
+
+
 def now():
     return datetime.now(ZoneInfo(CONFIG['timezone']))
 
@@ -54,12 +64,14 @@ class Store:
         when = parse_at(at)
         if when <= now():
             raise ValueError("Scheduled time must be in the future")
-        if kind not in {"call", "task", "message"} or repeat not in {"once", "daily", "weekly"}:
+        if kind not in {"call", "task", "message"} or repeat not in REPEATS:
             raise ValueError("Unsupported job kind or repeat")
         if kind in {"task", "message"} and not text.strip():
             raise ValueError("Task/message text is required")
         job = {"id": uuid.uuid4().hex[:12], "kind": kind, "at": when.isoformat(),
                "text": text[:24000], "repeat": repeat, "status": "scheduled"}
+        if repeat == "monthly":
+            job["month_day"] = when.day
         if call_request:
             job.update(channel='telegram-call', call_request=call_request)
         self.data["jobs"].append(job)
@@ -81,10 +93,10 @@ class Store:
     def _finish(self, job, status, error=""):
         job.update(status=status, finished_at=now().isoformat(), error=error)
         if job["repeat"] != "once" and status in {"done", "missed", "failed", "interrupted"}:
-            step = timedelta(days=1 if job["repeat"] == "daily" else 7)
             when = parse_at(job["at"])
             while when <= now():
-                when += step
+                when = (next_month(when, job.get("month_day", when.day)) if job["repeat"] == "monthly"
+                        else when + timedelta(days=1 if job["repeat"] == "daily" else 7))
             job.update(at=when.isoformat(), status="scheduled", last_status=status)
 
     def watch(self, chat_id, goal, hours=24):
