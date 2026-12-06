@@ -156,7 +156,8 @@ class SetupWizard:
 
         async def consume():
             nonlocal output
-            visited = False
+            # Hermes opens the Claude page itself despite --no-browser; a second tab would start a confusing retry.
+            visited = provider == 'anthropic'
             while chunk:=await process.stdout.read(1024):
                 output=(output+chunk.decode('utf-8',errors='replace'))[-16000:]
                 self.parse_auth_output(output)
@@ -168,6 +169,8 @@ class SetupWizard:
                         self.auth['message'] = 'Brauzer ochilmadi. Quyidagi tugma orqali sahifani oching.'
             await process.wait()
 
+        # The first install rebuilds Hermes' venv (~5 min); run it while the user signs in.
+        runtime = asyncio.create_task(self.install_provider_runtime(provider))
         try:
             # Do not borrow or refresh a login used by another application.
             await self.configure('auth.adopt_external_logins', 'false')
@@ -181,8 +184,9 @@ class SetupWizard:
             if process.returncode:
                 self.auth.update(phase='error', message=auth_error(output, bool(self.auth['urls'])))
                 return
-            self.auth.update(urls=[], code='', message='Hisob tasdiqlandi. Model sozlanmoqda…')
-            await self.install_provider_runtime(provider)
+            self.auth.update(urls=[], code='', message='Hisob tasdiqlandi. Model sozlanmoqda, '
+                             'birinchi marta bir necha daqiqa olishi mumkin…')
+            await runtime
             # A successful CLI OAuth flow stored its own credential. Verify routing config too.
             for key,value in [('model.provider',provider),('model.default',model),('fallback_providers','[]')]:
                 await self.configure(key,value)
@@ -203,6 +207,9 @@ class SetupWizard:
         except Exception:
             self.auth.update(phase='error', message=auth_error('', bool(self.auth['urls'])))
         finally:
+            runtime.cancel()  # no-op once it finished; awaiting also collects an unread failure
+            with contextlib.suppress(asyncio.CancelledError, HermesConfigurationError):
+                await runtime
             if process is not None:
                 await stop_process(process)
             self.auth_process = None

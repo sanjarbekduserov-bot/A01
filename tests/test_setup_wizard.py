@@ -203,6 +203,89 @@ async def test_claude_login_installs_hermes_anthropic_extra(wizard, monkeypatch,
 
 
 @pytest.mark.asyncio
+async def test_claude_login_leaves_browser_to_hermes(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    instance.configure = AsyncMock()
+    fake_claude_login(monkeypatch, tmp_path, [0])
+    url = b'https://claude.ai/oauth/authorize?state=fixture\n'
+    original = setup.asyncio.create_subprocess_exec
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:3] == ('auth', 'add'):
+            process.stdout.read = AsyncMock(side_effect=[url, b''])
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+    browser = AsyncMock()
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True, open_browser=browser)
+    await instance.auth_task
+
+    browser.assert_not_awaited()
+    assert instance.auth['phase'] == 'connected'
+
+
+@pytest.mark.asyncio
+async def test_claude_runtime_installs_while_user_logs_in(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    instance.configure = AsyncMock()
+    launched = fake_claude_login(monkeypatch, tmp_path, [0])
+    original = setup.asyncio.create_subprocess_exec
+    install_started = asyncio.Event()
+
+    async def login_output(_size=-1):
+        # The browser login only finishes once the slow runtime install is already running.
+        await asyncio.wait_for(install_started.wait(), 2)
+        return b''
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:2] == ('pm',):
+            install_started.set()
+        if args[1:3] == ('auth', 'add'):
+            process.stdout.read = login_output
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await instance.auth_task
+
+    assert instance.auth['phase'] == 'connected'
+    assert sum(args[:1] == ('pm',) for args in launched) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_claude_login_stops_runtime_install(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    instance.configure = AsyncMock()
+    fake_claude_login(monkeypatch, tmp_path, [0])
+    original = setup.asyncio.create_subprocess_exec
+    installs = []
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:2] == ('pm',):
+            process.wait = AsyncMock(side_effect=asyncio.Event().wait)
+            installs.append(process)
+        if args[1:3] == ('auth', 'add'):
+            await asyncio.sleep(0)
+            process.returncode = 1
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+    stopped = []
+
+    async def stop(process):
+        stopped.append(process)
+    monkeypatch.setattr(setup, 'stop_process', stop)
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await asyncio.wait_for(instance.auth_task, 2)
+
+    assert instance.auth['phase'] == 'error'
+    assert installs and installs[0] in stopped
+
+
+@pytest.mark.asyncio
 async def test_claude_login_reports_missing_anthropic_runtime(wizard, monkeypatch, tmp_path):
     instance, _, _ = wizard
     instance.configure = AsyncMock()
