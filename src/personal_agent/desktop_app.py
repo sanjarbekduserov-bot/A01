@@ -601,6 +601,28 @@ def configure_desktop_streams():
             stream.reconfigure(encoding='utf-8', errors='backslashreplace')
 
 
+GATEWAY_LOCK = 'hermes-gateway.lock'
+GATEWAY_LOCK_SECONDS = 180
+
+
+def _hermes_gateway(*args):
+    from .agent_catalog import cli
+    # Ensure and stop take turns across windows: a closing window's stop must not kill a new one's gateway.
+    try:
+        with FileLock(str(APP_HOME / GATEWAY_LOCK), timeout=GATEWAY_LOCK_SECONDS):
+            cli('gateway', *args, timeout=120)
+    except (ValueError, Timeout):  # best effort: a chat starts the gateway itself when this fails
+        pass
+
+
+def warm_hermes_gateway():
+    _hermes_gateway('ensure', '--timeout', '90')
+
+
+def stop_hermes_gateway():
+    _hermes_gateway('stop')
+
+
 def main():
     configure_desktop_streams()
     from .windows_identity import WINDOW_FILE, activate_window, attach_window_identity, set_process_identity
@@ -688,16 +710,9 @@ def main():
             start, now = news_window()
             closed.wait(min(NEWS_INTERVAL, (start + timedelta(days=1) - now).total_seconds()))
     threading.Thread(target=update_local_news,daemon=True).start()
-    def hermes_gateway(*args):
-        from .agent_catalog import cli
-        try:
-            cli('gateway', *args, timeout=120)
-        except ValueError:  # best effort: a chat starts the gateway itself when this fails
-            pass
     # A cold gateway adds ~1 min to the first chat; an ensured one has no idle exit, so stop it on close.
-    warm_gateway = threading.Thread(target=hermes_gateway, args=('ensure', '--timeout', '90'), daemon=True)
     if CONFIG.get('ai_verified'):
-        warm_gateway.start()
+        threading.Thread(target=warm_hermes_gateway, daemon=True).start()
     try:
         webview.start(gui='edgechromium' if sys.platform == 'win32' else None, debug=False,
                       icon=str(icon) if sys.platform in ('win32', 'darwin') else None)
@@ -718,12 +733,11 @@ def main():
         api._cameras.close()
         if api._setup:
             api._setup.close()
-        if warm_gateway.is_alive():
-            warm_gateway.join(130)  # a stop that overtakes the start would leave a gateway behind
-        hermes_gateway('stop')
         if sys.platform == 'win32':
             (APP_HOME / WINDOW_FILE).unlink(missing_ok=True)
+        # Release before the ~12 s gateway stop, or a relaunch meanwhile finds no window and does nothing.
         lock.release()
+        stop_hermes_gateway()
 
 
 if __name__ == '__main__':
