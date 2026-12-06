@@ -1,5 +1,6 @@
 """Native setup routes. Only the desktop webview can invoke these handlers."""
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .desktop_accounts import google_connect, google_read, google_record, request
+from .desktop_controls import capture, require_desktop_permission
 from . import openrouter_audio
 from .setup_wizard import AUTH_HOSTS, HermesConfigurationError, SetupWizard, save_secret
 from .voice_common import (APP_HOME, CONFIG, HERMES_HOME, configured_secret, find_hermes,
@@ -25,6 +27,9 @@ AI_MODELS = {
     'anthropic-subscription': CLAUDE_MODELS,
     'anthropic': CLAUDE_MODELS,
 }
+# A cold Hermes gateway can take up to a minute before the model request starts.
+AI_TEST_TIMEOUT = 120
+CLAUDE_PREPARE_TIMEOUT = 240
 GEMINI_VOICES = ('Achernar Achird Algenib Algieba Alnilam Aoede Autonoe Callirrhoe Charon Despina '
                  'Enceladus Erinome Fenrir Gacrux Iapetus Kore Laomedeia Leda Orus Puck Pulcherrima '
                  'Rasalgethi Sadachbia Sadaltager Schedar Sulafat Umbriel Vindemiatrix Zephyr Zubenelgenubi').split()
@@ -53,9 +58,9 @@ STAGE_MARKER = re.compile(rb'A01_SETUP (start|done) ([a-z-]+)')
 TRANSFER_MARKER = re.compile(rb'A01_TRANSFER ([0-9]{1,12})')
 
 BOOTSTRAP_ENV = {
-    'ALLUSERSPROFILE', 'APPDATA', 'COMSPEC', 'HOME', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
+    'ALLUSERSPROFILE', 'APPDATA', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
     'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'SYSTEMDRIVE',
-    'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'USER', 'USERNAME', 'USERPROFILE', 'WINDIR', 'LANG', 'LC_ALL',
+    'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'USER', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR', 'LANG', 'LC_ALL',
     'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'NUMBER_OF_PROCESSORS',
     'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR', 'UV_TOOL_DIR',
     'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE',
@@ -100,6 +105,39 @@ def gemini_connection_error(error):
     return 'Gemini Live seansi ochilmadi. Google AI Studio’dagi loyiha va tanlangan modelni tekshiring.'
 
 
+def ai_test_error(result, provider, subscription):
+    detail = (result.get('error') or result.get('text') or '').lower()
+    if result.get('error_code') == 'timeout':
+        service = 'Claude' if provider == 'anthropic' else 'AI xizmati'
+        return f'{service} javobini kutish vaqti tugadi. Internetni tekshiring va birozdan keyin qayta sinang.'
+    if any(term in detail for term in ('extra usage', 'usage credits', 'credit balance', 'insufficient credits',
+                                       'out of credit', 'payment required', 'spend limit', 'billing', '402')):
+        if subscription and provider == 'anthropic':
+            return 'Claude qo‘shimcha foydalanish kreditini tekshirishni so‘radi. Claude foydalanish sozlamalarini oching.'
+        return 'AI xizmatidagi balans yoki to‘lov holatini tekshiring.'
+    if any(term in detail for term in ('429', 'rate limit', 'rate_limit', 'quota', 'usage limit')):
+        if subscription and provider == 'anthropic':
+            return 'Claude foydalanish limiti vaqtincha tugadi. Claude foydalanish sozlamalarini tekshiring.'
+        return 'AI xizmatida limit yoki balans tugagan. Hisobdagi foydalanish holatini tekshiring.'
+    if any(term in detail for term in ('model_not_found', 'model not found', 'unsupported model',
+                                       'not_found_error', 'does not have access to model')):
+        return 'Bu model hisobingizda mavjud emas. Ro‘yxatdan boshqa model tanlab sinang.'
+    if any(term in detail for term in ('authentication_error', 'invalid api key', 'invalid_api_key',
+                                       'invalid bearer token', 'oauth token', '401 unauthorized',
+                                       'error code: 401', 'permission_error', 'error code: 403')):
+        if subscription:
+            return 'AI xizmati hisob sessiyasini qabul qilmadi. Hisobga qayta kirib sinang.'
+        return 'AI xizmati so‘rovni rad etdi. API kaliti va modelga ruxsatni tekshiring.'
+    if any(term in detail for term in ('gateway connection', 'gateway not ready', 'gateway starting',
+                                       'gateway could not start', 'gateway protocol mismatch',
+                                       'execution outcome is unknown')):
+        return 'Hermes ulanishga tayyor bo‘lmadi. A01’ni qayta ochib sinang.'
+    if any(term in detail for term in ('overloaded', '529', '503', 'service unavailable',
+                                       'connection error', 'connection timed out', 'read timeout')):
+        return 'AI xizmati bilan bog‘lanish vaqtincha uzildi. Birozdan keyin qayta sinang.'
+    return 'AI javob bermadi. Model, API kaliti yoki obunadagi foydalanish huquqini tekshiring.'
+
+
 class DesktopSetup:
     def __init__(self, window):
         from .instagram_studio import Studio
@@ -127,7 +165,9 @@ class DesktopSetup:
     def invoke(self, action, data):
         call = asyncio.run_coroutine_threadsafe(self.handle(action, data), self.loop)
         try:
-            return call.result({'ai-install':1650, 'ai-connect':300, 'ai-model':120, 'google':300,
+            ai_wait = CLAUDE_PREPARE_TIMEOUT + AI_TEST_TIMEOUT
+            return call.result({'ai-install':1650, 'ai-connect':ai_wait + 240,
+                                'ai-model':ai_wait + 90, 'ai-test':ai_wait + 55, 'google':300,
                                 'instagram-render': 490, 'instagram-prepare': 285,
                                 'instagram-plan': 270}.get(action, 80))
         except TimeoutError:
@@ -178,7 +218,8 @@ class DesktopSetup:
             'telegram_running':bool(telegram_runtime.get('running')),
             'telegram_ready':bool(telegram_runtime.get('ready')),
             'telegram_username':CONFIG.get('agent_username', ''),
-            'permissions':CONFIG.get('desktop_permissions', {}), 'platform':sys.platform,
+            'telegram_autostart':CONFIG.get('desktop_start_telegram', True),
+            'permissions':self.permission_status(), 'platform':sys.platform,
             'ai_model':CONFIG['hermes_model'], 'router':bool(os.environ.get('OPENROUTER_API_KEY')),
             'ai_models':AI_MODELS, 'ai_model_preferences':CONFIG.get('desktop_ai_models', {}),
             'router_model':CONFIG.get('desktop_router_model', 'openrouter/auto'),
@@ -299,45 +340,61 @@ class DesktopSetup:
     async def _prepare_hermes(self):
         from .setup_wizard import stop_process
 
+        env = bootstrap_environment()
+        windows = sys.platform == 'win32'
+        flags = 0x08000000 if windows else 0
+        dedicated = HERMES_HOME / 'bin' / ('hermes.exe' if windows else 'hermes')
+        override = bool(os.environ.get('HERMES_BIN'))
+        # A different Windows checkout has its own dependency store. Probing
+        # it under A01's home would provision a second runtime before setup.
+        candidates = [dedicated] if windows and not override else list(hermes_candidates())
+        if not windows and not override and dedicated in candidates:
+            candidates.remove(dedicated)
+            candidates.insert(0, dedicated)
+        probe_env = dict(env)
+        if windows and not override:
+            # The pinned installer provisions dependencies. This probe checks
+            # that the committed runtime starts and can save a private setting.
+            probe_env['HERMES_DISABLE_LAZY_INSTALLS'] = '1'
+
         async def probe(*, budget, per_candidate):
-            candidates = list(hermes_candidates())
-            if not os.environ.get('HERMES_BIN'):
-                dedicated = HERMES_HOME / 'bin' / ('hermes.exe' if sys.platform == 'win32' else 'hermes')
-                if dedicated in candidates:
-                    candidates.remove(dedicated)
-                    candidates.insert(0, dedicated)
-            candidates = [candidate for candidate in candidates if candidate.is_file()]
+            installed = [candidate for candidate in candidates if candidate.is_file()]
             deadline = time.monotonic() + budget
-            for index, candidate in enumerate(candidates, 1):
+            for index, candidate in enumerate(installed, 1):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                self.install_progress = dict(self.install_progress, check=index, checks=len(candidates))
-                try:
-                    # Help exits before Hermes repairs an interrupted install or loads the profile.
-                    process = await asyncio.create_subprocess_exec(str(candidate), 'config', 'set', 'auth.adopt_external_logins', 'false',
-                        env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-                        creationflags=flags)
+                self.install_progress = dict(self.install_progress, check=index, checks=len(installed))
+                with INSTALL_LOG.open('ab') as log:
+                    log.write(b'\nA01_SETUP verify Hermes config\n')
+                    log.flush()
                     try:
-                        if await asyncio.wait_for(process.wait(), min(remaining, per_candidate)) == 0:
-                            return candidate
-                    finally:
-                        await stop_process(process)
-                except (OSError, TimeoutError):
-                    continue
+                        process = await asyncio.create_subprocess_exec(
+                            str(candidate), 'config', 'set', 'auth.adopt_external_logins', 'false',
+                            env=probe_env, stdin=asyncio.subprocess.DEVNULL, stdout=log,
+                            stderr=asyncio.subprocess.STDOUT, creationflags=flags)
+                        try:
+                            code = await asyncio.wait_for(process.wait(), min(remaining, per_candidate))
+                            if code == 0:
+                                return candidate
+                            log.write(f'A01_SETUP verify exit {code}\n'.encode('ascii'))
+                        finally:
+                            await stop_process(process)
+                    except TimeoutError:
+                        log.write(b'A01_SETUP verify timeout\n')
+                    except OSError:
+                        log.write(b'A01_SETUP verify process could not start\n')
             return None
 
-        env = bootstrap_environment()
-        flags = 0x08000000 if sys.platform == 'win32' else 0
         candidate = await probe(budget=170, per_candidate=150)
         if candidate is not None:
             if candidate != find_hermes():
                 save_config({'hermes_bin':str(candidate)})
             return
-        if os.environ.get('HERMES_BIN'):
+        if override:
             raise ValueError('Tanlangan Hermes ishga tushmadi. HERMES_BIN sozlamasini tekshiring.')
         root = Path(__file__).resolve().parents[2]
-        if sys.platform == 'win32':
+        if windows:
             args = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'scripts/ensure-hermes.ps1')]
         elif sys.platform == 'darwin':
             args = ['/bin/bash', str(root/'scripts/ensure-hermes.sh')]
@@ -390,7 +447,7 @@ class DesktopSetup:
         candidate = key or configured_secret(variable) or ''
         if provider == 'openrouter':
             await self.check_router_key(candidate)
-        elif not re.fullmatch(r'sk-ant-api[\w-]{10,480}', candidate):
+        elif not re.fullmatch(r'sk-ant-(?:api|usr)[A-Za-z0-9_-]{10,480}', candidate):
             raise ValueError('Claude Console’dan olingan API kalitini kiriting.')
         for setting, value in [('auth.adopt_external_logins','false'), ('fallback_providers','[]')]:
             await self.wizard.configure(setting, value)
@@ -439,31 +496,67 @@ class DesktopSetup:
         await self.wizard.change_model(model, verified=True)
         return result
 
+    async def prepare_claude(self):
+        from .setup_wizard import stop_process
+
+        executable = str(find_hermes())
+        options = {'env': bootstrap_environment(), 'stdin': asyncio.subprocess.DEVNULL,
+                   'creationflags': 0x08000000 if sys.platform == 'win32' else 0}
+        try:
+            status = await asyncio.create_subprocess_exec(executable, 'pm', 'status',
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, **options)
+            try:
+                stdout, _ = await asyncio.wait_for(status.communicate(), 20)
+                if status.returncode == 0:
+                    receipt = json.loads(stdout)
+                    if (isinstance(receipt, dict) and receipt.get('outcome') == 'ok'
+                            and 'anthropic' in (receipt.get('feature_list') or [])):
+                        return
+            finally:
+                await stop_process(status)
+        except (ValueError, OSError, TimeoutError):
+            # Older installations may not yet have a package-manager receipt.
+            pass
+        try:
+            with INSTALL_LOG.open('ab') as log:
+                log.write(b'\nA01_SETUP prepare Claude (Anthropic SDK)\n')
+                log.flush()
+                install = await asyncio.create_subprocess_exec(executable, 'pm', 'install', '--extra', 'anthropic',
+                    stdout=log, stderr=asyncio.subprocess.STDOUT, **options)
+                try:
+                    if await asyncio.wait_for(install.wait(), CLAUDE_PREPARE_TIMEOUT) == 0:
+                        return
+                finally:
+                    await stop_process(install)
+        except (OSError, TimeoutError):
+            pass
+        raise ValueError('Hermes Claude modulini tayyorlay olmadi. Internetni tekshirib, AI javobini qayta sinang.')
+
     async def test_ai(self, *, model=None, api=None):
-        from .hermes_tasks import run_task
-        provider = CONFIG.get('hermes_provider')
+        from .hermes_tasks import HERMES_MISSING, run_task
+        provider = api[0] if api else CONFIG.get('hermes_provider')
+        subscription = api is None and (provider == 'openai-codex'
+                                         or provider == 'anthropic' and not CONFIG.get('anthropic_api_enabled'))
         if api is None and (not CONFIG.get('ai_connected') or not self.credentials_available(provider)):
             raise ValueError('Avval AI hisobini ulang.')
-        try:
-            result = await asyncio.wait_for(run_task('Respond with one short Uzbek greeting. Use no tools.',
-                session_key='setup-test', learn=False, model=model, api=api), 40 if model else 55)
-        except TimeoutError:
-            raise ValueError('AI javobi kutilgan vaqtda kelmadi. Ulanishni tekshirib, qayta sinang.') from None
+        if provider == 'anthropic':
+            # Install outside the inference worker so a cold dependency download
+            # and the runtime switch do not consume the response deadline.
+            await self.prepare_claude()
+        result = await run_task('Say Salom! and nothing else.',
+            session_key='setup-test', learn=False, model=model, api=api, timeout=AI_TEST_TIMEOUT, reasoning='none')
         answer = (result.get('text') or '').strip()
         if not result.get('ok') or not answer:
-            if model is None:
+            if result.get('error') == HERMES_MISSING:
+                raise ValueError(HERMES_MISSING)
+            if model is None and result.get('error_code') != 'timeout':
                 await self.check_ai_credentials()
                 save_config({'ai_verified':False})
-                if self.ai_credential == (CONFIG.get('hermes_provider'), False):
+                if self.ai_credential == (provider, False):
                     self.wizard.auth = {'phase':'idle','urls':[],'code':'','provider':''}
                 if not self.credentials_available(provider):
                     raise ValueError('AI hisobining sessiyasi tugagan. Hisobga qayta kiring.')
-            detail = (result.get('error') or '').lower()
-            if any(term in detail for term in ('429', 'rate limit', 'quota', 'insufficient credits')):
-                raise ValueError('AI xizmatida limit yoki balans tugagan. Hisobdagi foydalanish holatini tekshiring.')
-            if any(term in detail for term in ('model_not_found', 'model not found', 'unsupported model')):
-                raise ValueError('Bu model hisobingizda mavjud emas. Ro‘yxatdan boshqa model tanlab sinang.')
-            raise ValueError('AI javob bermadi. Model, API kaliti yoki obunadagi foydalanish huquqini tekshiring.')
+            raise ValueError(ai_test_error(result, provider, subscription))
         if model is None:
             save_config({'ai_verified':True})
         return {'text':answer[:500]}
@@ -585,32 +678,71 @@ class DesktopSetup:
         save_config(settings)
         return {'verified':True}
 
+    def permission_status(self):
+        permissions = dict(CONFIG.get('desktop_permissions', {}))
+        if sys.platform == 'darwin':
+            for name in ('screen', 'control'):
+                if permissions.get(name):
+                    try:
+                        require_desktop_permission(name)
+                    except (ImportError, ValueError):
+                        permissions[name] = False
+        if not all(permissions.get(name) for name in ('screen', 'control')):
+            permissions['telegram_control'] = False
+        return permissions
+
     def permission(self, name):
         if name == 'microphone':
             import sounddevice
             with sounddevice.RawInputStream(channels=1, dtype='int16'):
                 pass
         elif name == 'screen':
-            from .desktop_controls import capture, require_desktop_permission
             require_desktop_permission(name, prompt=True)
             capture()
         elif name == 'control':
-            from .desktop_controls import require_desktop_permission
             require_desktop_permission(name, prompt=True)
-            from pynput import keyboard, mouse
-            keyboard.Controller()
-            mouse.Controller()
+            if sys.platform != 'darwin':
+                from pynput import keyboard, mouse
+                keyboard.Controller()
+                mouse.Controller()
         elif name in ('wake', 'telegram_control'):
-            permissions = CONFIG.get('desktop_permissions', {})
+            permissions = self.permission_status()
             if name == 'wake' and not permissions.get('microphone'):
                 raise ValueError('Avval mikrofonga ruxsat bering.')
-            if name == 'telegram_control' and not all(permissions.get(key) for key in ('screen', 'control')):
-                raise ValueError('Avval ekran, kursor va klaviaturaga ruxsat bering.')
+            if name == 'telegram_control':
+                if not permissions.get('screen'):
+                    raise ValueError('Telegram orqali boshqarish uchun «Ekranni ko‘rish» ruxsatini yoqing.')
+                if not permissions.get('control'):
+                    raise ValueError('Telegram orqali boshqarish uchun «Kursor va klaviatura» ruxsatini yoqing.')
         else:
             raise ValueError('Noma’lum ruxsat.')
         permissions = dict(CONFIG.get('desktop_permissions', {}))
         permissions[name] = True
         save_config({'desktop_permissions':permissions})
+
+    def open_permission_settings(self, action, name=None):
+        if name is not None and name not in ('microphone', 'screen', 'control', 'sound'):
+            raise ValueError('Tizim sozlamalari bo‘limi topilmadi.')
+        if sys.platform == 'win32':
+            pages = {'microphone': 'privacy-microphone', 'sound': 'sound'}
+            if name in ('screen', 'control'):
+                raise ValueError('Windows’da bu ruxsatni A01 oynasida yoqing.')
+            os.startfile('ms-settings:' + pages[name or 'microphone'])
+        elif sys.platform == 'darwin':
+            panes = {'microphone': 'Privacy_Microphone', 'screen': 'Privacy_ScreenCapture',
+                     'control': 'Privacy_Accessibility'}
+            if name == 'sound':
+                url = 'x-apple.systempreferences:com.apple.Sound-Settings.extension'
+            else:
+                if not name:
+                    permissions = self.permission_status()
+                    name = 'microphone' if action == 'microphone-settings' else next(
+                        (permission for permission in panes if not permissions.get(permission)), None)
+                url = 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'
+                if name:
+                    url += '?' + panes[name]
+            if subprocess.run(['/usr/bin/open', url], timeout=10).returncode:
+                subprocess.run(['/usr/bin/open', '-a', 'System Settings'], check=True, timeout=10)
 
     async def bot_prepare(self, key):
         from .setup_bot import prepare
@@ -702,8 +834,9 @@ class DesktopSetup:
             return self.status()
         if action == 'permission-all':
             errors = []
+            permissions = self.permission_status()
             for name in ('microphone', 'screen', 'control'):
-                if CONFIG.get('desktop_permissions', {}).get(name):
+                if permissions.get(name):
                     continue
                 try:
                     await asyncio.to_thread(self.permission, name)
@@ -728,10 +861,7 @@ class DesktopSetup:
             save_config({'desktop_permissions':permissions})
             return self.status()
         if action in {'permission-settings', 'microphone-settings'}:
-            if sys.platform == 'win32':
-                os.startfile('ms-settings:privacy-microphone')
-            elif sys.platform == 'darwin':
-                await asyncio.to_thread(subprocess.run, ['/usr/bin/open', '-a', 'System Settings'], check=True)
+            await asyncio.to_thread(self.open_permission_settings, action, data.get('name'))
             return {}
         if action == 'open-link':
             await open_browser(data['url'])
@@ -798,6 +928,12 @@ class DesktopSetup:
             return {}
         if action == 'telegram-code': return await self.wizard.telegram_code(data)
         if action == 'telegram-repair': return await self.wizard.repair_telegram(data)
+        if action == 'telegram-autostart':
+            enabled = data.get('enabled')
+            if type(enabled) is not bool:
+                raise ValueError('Telegram uchun avtomatik ishga tushirishni tanlang.')
+            save_config({'desktop_start_telegram':enabled})
+            return {}
         if action == 'telegram-verify': return await self.wizard.telegram_verify(data)
         if action == 'telegram-owner': return await self.wizard.telegram_owner(data['username'])
         if action == 'telegram-cancel': await self.wizard.disconnect_telegram(); return {}

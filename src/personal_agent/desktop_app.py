@@ -13,6 +13,7 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 from .voice_common import APP_HOME, instance_environment
+from .windows_identity import background_process_options
 
 
 class DesktopApi:
@@ -59,7 +60,7 @@ class DesktopApi:
         env = instance_environment(self._home)
         result = subprocess.run(command, input=input, capture_output=True, text=True, encoding='utf-8',
             errors='replace', timeout=timeout, env=env,
-            creationflags=0x08000000 if os.name == 'nt' else 0)
+            **background_process_options())
         if result.returncode:
             raise RuntimeError((result.stderr.strip() or result.stdout.strip() or 'Buyruq bajarilmadi')[-500:])
         return result.stdout
@@ -115,7 +116,7 @@ class DesktopApi:
                 raise RuntimeError('Xarita yangilanishi band.')
             process = subprocess.Popen([sys.executable, '-m', 'personal_agent.cli', 'desktop-rpc'],
                 env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                creationflags=0x08000000 if os.name=='nt' else 0)
+                **background_process_options())
             self._observation_process = process
         try:
             output, _ = process.communicate(b'{"action":"hud-observations","args":{}}',timeout=90)
@@ -196,26 +197,54 @@ class DesktopApi:
             self._run([sys.executable, '-m', 'personal_agent.cli', 'stop'], timeout=20)
         self._wait(environment, False)
 
-    def _activate(self, target, start):
+    def _schedule_runtime(self, target, start, *, automatic=False):
+        if not self._operation_lock.acquire(blocking=False):
+            if automatic:
+                return
+            raise RuntimeError('Boshqa boshqaruv amali bajarilmoqda. Kuting.')
+        if not automatic:
+            self._phase('checking', 'Muhitlar tekshirilmoqda…', target=target)
+        threading.Thread(target=self._activate, args=(target, start), kwargs={'automatic': automatic},
+                         name='a01-runtime-control', daemon=True).start()
+
+    def start_linked_telegram(self):
+        from .voice_common import CONFIG
+
+        state = self._home / 'data'
+        if (CONFIG.get('desktop_start_telegram', True) and CONFIG.get('owner_id') and CONFIG.get('agent_id')
+                and (state / 'telegram.json').is_file() and (state / 'telegram.session').is_file()):
+            self._schedule_runtime('local', True, automatic=True)
+
+    def _activate(self, target, start, *, automatic=False):
         try:
             other = 'server' if target == 'local' else 'local'
             if start:
-                self._phase('checking', 'Faol qo‘ng‘iroq va vazifalar tekshirilmoqda…', target=target)
-                target_state = self._check_idle(target)
-                if target_state.get('setup_issue') and not target_state.get('ready'):
+                target_state = self._rpc(target, 'runtime') if automatic else self._check_idle(target)
+                if automatic and target_state.get('running'):
+                    return
+                issue = target_state.get('setup_issue')
+                if issue and not target_state.get('ready') and (target != 'local' or not issue.get('recorded')):
                     if target == 'local':
-                        self._phase('done', target_state['setup_issue']['message'], target=target, telegram_repair=True)
+                        if not automatic:
+                            self._phase('done', issue['message'], target=target, telegram_repair=True)
                         return
-                    raise RuntimeError(target_state['setup_issue']['message'])
+                    raise RuntimeError(issue['message'])
                 check_other = target == 'server' or self._server_enabled
-                other_state = self._check_idle(other) if check_other else {}
+                # Opening A01 must not take over a Telegram session used by a VPS.
+                if automatic and check_other:
+                    other_state = self._rpc(other, 'runtime', timeout=12)
+                    if other_state.get('running'):
+                        return
+                else:
+                    other_state = self._check_idle(other) if check_other else {}
+                self._phase('checking', 'Faol qo‘ng‘iroq va vazifalar tekshirilmoqda…', target=target)
                 for identity in ('owner_id', 'agent_id'):
                     if target_state.get(identity) and other_state.get(identity) and target_state[identity] != other_state[identity]:
                         raise RuntimeError('Muhitlar turli Telegram akkauntlariga bog‘langan. Sozlamalarni tekshiring.')
                 if other_state.get('running'):
                     self._phase('stopping_other', 'Ikkinchi muhit to‘xtatilmoqda…', target=target)
                 # Also disarm the other host's login/reboot startup.
-                if check_other:
+                if check_other and not automatic:
                     self._stop(other)
                 if target_state.get('ready'):
                     self._phase('done', 'Yordamchi allaqachon ishlayapti.', target=target)
@@ -293,7 +322,10 @@ class DesktopApi:
                         and self._live.phase in ('live', 'connecting')):
                     self._live.stop()
                 if action == 'setup-finish' and args.get('start_telegram') is True:
-                    return self.invoke('runtime-start', {'environment':'local'})
+                    self._schedule_runtime('local', True)
+                if (action in ('setup-telegram-owner', 'setup-telegram-repair') and result.get('phase') == 'connected'
+                        or action == 'setup-telegram-autostart' and args.get('enabled') is True):
+                    self.start_linked_telegram()
                 return {'ok':True,'result':result}
             if action == 'live-key':
                 from google import genai
@@ -414,10 +446,7 @@ class DesktopApi:
             if action in ('runtime-start', 'runtime-stop'):
                 if environment == 'server' and not self._server_enabled:
                     raise ValueError('VPS ulanishi sozlanmagan.')
-                if not self._operation_lock.acquire(blocking=False):
-                    raise RuntimeError('Boshqa boshqaruv amali bajarilmoqda. Kuting.')
-                self._phase('checking', 'Muhitlar tekshirilmoqda…', target=environment)
-                threading.Thread(target=self._activate, args=(environment, action == 'runtime-start'), daemon=True).start()
+                self._schedule_runtime(environment, action == 'runtime-start')
                 return {'ok': True}
             if action in ('phone-pair','phone-unlink'):
                 if environment != 'local':
@@ -569,18 +598,21 @@ def configure_desktop_streams():
 
 def main():
     configure_desktop_streams()
-    from .windows_identity import attach_window_identity, set_process_identity
+    from .windows_identity import WINDOW_FILE, activate_window, attach_window_identity, set_process_identity
+
+    lock = FileLock(str(APP_HOME / 'desktop.lock'))
+    signal = APP_HOME / 'desktop-focus'
+    last_focus = signal.stat().st_mtime_ns if signal.exists() else 0
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        if not activate_window(APP_HOME, handoff=True):
+            signal.touch()
+        return
     set_process_identity()
     from .desktop_controls import enable_physical_coordinates
     enable_physical_coordinates()
     import webview
-    lock = FileLock(str(APP_HOME / 'desktop.lock'))
-    signal = APP_HOME / 'desktop-focus'
-    try:
-        lock.acquire(timeout=0)
-    except Timeout:
-        signal.touch()
-        return
     api = DesktopApi()
     if (api._home / 'data/subagents').is_dir():
         api._telegram_for_subagents().submit('restore')
@@ -603,25 +635,32 @@ def main():
     window = webview.create_window('A01', url=str(ui), js_api=api,
         width=1440, height=940, min_size=(245, 215), background_color='#080C15', text_select=True)
     api._window = window
+    api.start_linked_telegram()
+    closed = threading.Event()
     if sys.platform == 'win32':
-        window.events.before_show += lambda: attach_window_identity(window, icon)
-    alive = threading.Event()
-    alive.set()
-    window.events.closed += lambda: alive.clear()
+        window.events.before_show += lambda: attach_window_identity(window, icon, APP_HOME)
+        loaded_once = threading.Event()
+
+        def ensure_visible():
+            if not loaded_once.is_set():
+                loaded_once.set()
+                activate_window(APP_HOME, only_if_hidden=True)
+
+        window.events.loaded += ensure_visible
+    window.events.closed += lambda: closed.set()
     window.events.closing += lambda: not (api._operation and api._operation.get('phase') not in ('done', 'error'))
     def focus_listener():
-        last = signal.stat().st_mtime if signal.exists() else 0
-        while alive.wait(1):
-            if not alive.is_set():
-                break
-            modified = signal.stat().st_mtime if signal.exists() else 0
+        last = last_focus
+        while not closed.wait(.25):
+            modified = signal.stat().st_mtime_ns if signal.exists() else 0
             if modified > last:
-                window.restore()
-                window.show()
+                if not window.events.shown.is_set():
+                    continue
+                if not activate_window(APP_HOME):
+                    window.restore()
+                    window.show()
                 last = modified
-            time.sleep(.5)
     threading.Thread(target=focus_listener, daemon=True).start()
-    closed = threading.Event()
     from .telegram_desktop import serve
     api._live.wake.thread.start()
     threading.Thread(target=serve, args=(closed, api._live), name='a01-telegram-desktop', daemon=True).start()
@@ -677,7 +716,8 @@ def main():
         if warm_gateway.is_alive():
             warm_gateway.join(130)  # a stop that overtakes the start would leave a gateway behind
         hermes_gateway('stop')
-        alive.clear()
+        if sys.platform == 'win32':
+            (APP_HOME / WINDOW_FILE).unlink(missing_ok=True)
         lock.release()
 
 

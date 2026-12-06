@@ -335,6 +335,7 @@ def launch_sync(root):
         return
     import sys
     from filelock import Timeout
+    from .windows_identity import background_process_options
 
     lock = FileLock(str(root / "hindsight-sync.lock"), timeout=0)
     try:
@@ -347,7 +348,7 @@ def launch_sync(root):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        creationflags=FLAGS,
+        **background_process_options(),
     )
 
 
