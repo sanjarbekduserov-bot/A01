@@ -60,3 +60,20 @@ def test_recycle_bin_is_emptied_with_windows_own_command(monkeypatch):
     result = disk_cleanup.clean(["recycle-bin"])
     assert "Clear-RecycleBin" in " ".join(calls[0])
     assert result["freed"]["recycle-bin"] == {"bytes": 4096}
+
+
+def test_package_caches_are_cleanup_folders(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    found = disk_cleanup.locations()
+    assert found["uv-cache"] == [tmp_path / "uv" / "cache"]
+    assert found["npm-cache"] == [tmp_path / "npm-cache"]
+    disk_cleanup.command(["clean", "--category", "uv-cache", "--category", "npm-cache"])
+
+
+def test_a_cleanup_folder_that_is_itself_a_junction_is_skipped(tmp_path, monkeypatch):
+    winapi = pytest.importorskip("_winapi")
+    outside = old_file(tmp_path / "owner" / "keep.docx")
+    winapi.CreateJunction(str(outside.parent), str(tmp_path / "Temp"))
+    monkeypatch.setattr(disk_cleanup, "locations", lambda: {"user-temp": [tmp_path / "Temp"]})
+    disk_cleanup.clean(["user-temp"])
+    assert outside.exists()

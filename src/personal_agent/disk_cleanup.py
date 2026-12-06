@@ -16,7 +16,7 @@ BROWSERS = ('Google/Chrome/User Data', 'Microsoft/Edge/User Data', 'BraveSoftwar
 CACHE_FOLDERS = ('Cache', 'Code Cache', 'GPUCache')
 DOWNLOAD_MIN_BYTES = 100 * 1024 * 1024
 DOWNLOAD_AGE_DAYS = 90
-CATEGORIES = ('user-temp', 'windows-temp', 'crash-dumps', 'browser-cache')
+CATEGORIES = ('user-temp', 'windows-temp', 'crash-dumps', 'browser-cache', 'uv-cache', 'npm-cache')
 
 
 def locations():
@@ -26,7 +26,16 @@ def locations():
               for profile in (local / browser).iterdir() if profile.is_dir()
               for name in CACHE_FOLDERS if (profile / name).is_dir()]
     return {'user-temp': [local / 'Temp'], 'windows-temp': [windows / 'Temp'],
-            'crash-dumps': [local / 'CrashDumps'], 'browser-cache': caches}
+            'crash-dumps': [local / 'CrashDumps'], 'browser-cache': caches,
+            'uv-cache': [local / 'uv' / 'cache'], 'npm-cache': [local / 'npm-cache']}  # both refill on demand
+
+
+def _is_link(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    return bool(getattr(info, 'st_file_attributes', 0) & REPARSE_POINT) or os.path.islink(path)
 
 
 def _walk(root):
@@ -107,14 +116,20 @@ def clean(categories):
             freed[name] = {'bytes': size}
             continue
         files = total = 0
-        for path, size in list(_old_files(found.get(name, []), cutoff)):
-            try:
-                os.remove(path)
-            except OSError:  # locked or protected: skip it, cleanup is best effort
-                continue
-            files += 1
-            total += size
         for root in found.get(name, []):
+            if _is_link(root):
+                continue
+            real_root = os.path.realpath(root)
+            for path, size in list(_old_files([root], cutoff)):
+                # Re-check right before deleting: a folder swapped for a junction after the walk must not lead outside.
+                if os.path.commonpath([os.path.realpath(path), real_root]) != real_root:
+                    continue
+                try:
+                    os.remove(path)
+                except OSError:  # locked or protected: skip it, cleanup is best effort
+                    continue
+                files += 1
+                total += size
             _remove_empty_dirs(root)
         freed[name] = {'files': files, 'bytes': total}
     return {'ok': True, 'freed': freed, 'disk': _disk()}

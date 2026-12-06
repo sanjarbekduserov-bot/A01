@@ -1,6 +1,6 @@
 ---
 name: uz-disk-tozalash
-description: Free space on the owner's C: drive by removing temp files, browser caches, crash dumps and the Recycle Bin, only after the owner approves the list. Never deletes documents, programs or Downloads.
+description: Free space on the owner's C: drive by removing temp files, browser and package caches, crash dumps and the Recycle Bin, only after the owner approves the list. Never deletes documents, programs or Downloads.
 ---
 
 # C diskni tozalash (disk cleanup)
@@ -21,6 +21,8 @@ Use when the owner asks to clean the C: drive, free space, or delete junk ("C di
    - `windows-temp` — Windows vaqtinchalik fayllari (needs administrator; some may be skipped)
    - `crash-dumps` — dastur xato yozuvlari
    - `browser-cache` — brauzer keshi (sites may load a little slower once; logins and history stay)
+   - `uv-cache` — Python paketlari keshi (re-downloaded when a program needs it again)
+   - `npm-cache` — Node paketlari keshi (re-downloaded when needed)
    - `recycle-bin` — Korzina; emptying it is permanent, say so plainly
 3. Ask which categories to clean. Recommend all except `recycle-bin` unless the owner already wants it emptied.
 4. After the owner confirms, run one command with the approved categories:
