@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import re
 import time
@@ -18,6 +19,7 @@ HERMES_PROVIDER_EXTRAS = {'anthropic': 'anthropic'}
 HERMES_EXTRA_ATTEMPTS = 3
 HERMES_EXTRA_TIMEOUT = 30*60
 AUTH_HOSTS = {'auth.openai.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com'}
+LOGGER = logging.getLogger(__name__)
 
 
 class HermesConfigurationError(ValueError):
@@ -67,7 +69,7 @@ class SetupWizard:
         self.pending_credentials=None
         self.telegram_phase='idle'
         self.expires = 0
-        self.auth_process = self.auth_task = None
+        self.auth_process = self.auth_task = self.gateway_warmup = None
         self.auth = {'phase':'idle', 'urls':[], 'code':'', 'provider':''}
         self.lock = asyncio.Lock()
 
@@ -169,31 +171,33 @@ class SetupWizard:
                         self.auth['message'] = 'Brauzer ochilmadi. Quyidagi tugma orqali sahifani oching.'
             await process.wait()
 
-        # The first install rebuilds Hermes' venv (~5 min); run it while the user signs in.
+        previous = (CONFIG.get('hermes_provider'), CONFIG.get('hermes_model')) if CONFIG.get('ai_connected') else None
+        # The first install rebuilds Hermes' venv (~5 min) and each config write starts Hermes (~5 s);
+        # do both while the user signs in, and undo the routing if sign-in fails.
         runtime = asyncio.create_task(self.install_provider_runtime(provider))
+        routing = asyncio.create_task(self._route(provider, model, after=runtime))
+        warmup = asyncio.create_task(self._warm_gateway(hermes, runtime, routing))
+        connected = False
         try:
-            # Do not borrow or refresh a login used by another application.
-            await self.configure('auth.adopt_external_logins', 'false')
             args = [str(hermes), 'auth', 'add', provider, '--type', 'oauth', '--no-browser']
             if open_browser and provider == 'openai-codex':
                 args.extend(('--browser', '--priority', '0'))
             process = self.auth_process = await asyncio.create_subprocess_exec(*args,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 env=dict(hermes_environment(), PYTHONUNBUFFERED='1'), creationflags=0x08000000 if os.name=='nt' else 0)
-            await asyncio.wait_for(consume(),15*60)
+            await self._login_unless_routing_fails(asyncio.wait_for(consume(), 15*60), routing)
             if process.returncode:
                 self.auth.update(phase='error', message=auth_error(output, bool(self.auth['urls'])))
                 return
             self.auth.update(urls=[], code='', message='Hisob tasdiqlandi. Model sozlanmoqda, '
                              'birinchi marta bir necha daqiqa olishi mumkin…')
             await runtime
-            # A successful CLI OAuth flow stored its own credential. Verify routing config too.
-            for key,value in [('model.provider',provider),('model.default',model),('fallback_providers','[]')]:
-                await self.configure(key,value)
+            await routing
             selected = 'anthropic-subscription' if provider == 'anthropic' else provider
             models = dict(CONFIG.get('desktop_ai_models', {}), **{selected: model})
             save_config({'hermes_provider':provider,'hermes_model':model,'ai_connected':True,'ai_verified':False,
                          'anthropic_api_enabled':False, 'desktop_ai_models':models})
+            connected = True
             from .hermes_tasks import reset_session
             await asyncio.to_thread(reset_session)
             self.auth.update(phase='connected', message='')
@@ -207,13 +211,72 @@ class SetupWizard:
         except Exception:
             self.auth.update(phase='error', message=auth_error('', bool(self.auth['urls'])))
         finally:
-            runtime.cancel()  # no-op once it finished; awaiting also collects an unread failure
-            with contextlib.suppress(asyncio.CancelledError, HermesConfigurationError):
-                await runtime
+            for task in (runtime, routing):
+                task.cancel()  # no-op once it finished; awaiting also collects an unread failure
+                with contextlib.suppress(asyncio.CancelledError, HermesConfigurationError):
+                    await task
             if process is not None:
                 await stop_process(process)
             self.auth_process = None
             self.auth.update(code='', urls=[])
+            if connected:
+                self.gateway_warmup = warmup  # keeps warming while the first AI reply is tested
+            else:
+                warmup.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await warmup
+            if not connected and previous and previous != (provider, model):
+                try:
+                    await self._route(*previous, adopt=False)
+                except HermesConfigurationError:
+                    LOGGER.warning('Hermes routing was not restored to the previous AI provider')
+
+    @staticmethod
+    async def _warm_gateway(hermes, *prerequisites):
+        # A cold Hermes gateway adds ~20 s to the first AI reply. A running Hermes locks its
+        # packages on Windows, so it starts only after the runtime install and config writes.
+        await asyncio.wait(prerequisites)
+        if any(task.cancelled() or task.exception() for task in prerequisites):
+            return
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(str(hermes), 'gateway', 'ensure', '--timeout', '90',
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL, env=hermes_environment(),
+                creationflags=0x08000000 if os.name == 'nt' else 0)
+            await asyncio.wait_for(process.wait(), 120)
+        except Exception:  # best effort: the AI test starts the gateway itself when this fails
+            pass
+        finally:
+            if process is not None:
+                await stop_process(process)  # no-op once ensure exited; kills it on cancel or timeout
+
+    async def _route(self, provider, model, *, adopt=True, after=None):
+        if after is not None:
+            # A config write runs Hermes, which must not overlap its package install.
+            await after
+        # Do not borrow or refresh a login used by another application.
+        settings = [('auth.adopt_external_logins', 'false')] if adopt else []
+        settings += [('model.provider', provider), ('model.default', model)]
+        if adopt:
+            settings.append(('fallback_providers', '[]'))
+        for key, value in settings:
+            await self.configure(key, value)
+
+    @staticmethod
+    async def _login_unless_routing_fails(login, routing):
+        login = asyncio.ensure_future(login)
+        try:
+            # Whichever ends first: a finished login must not wait for a slow install behind the routing.
+            await asyncio.wait({login, routing}, return_when=asyncio.FIRST_COMPLETED)
+            if routing.done() and not routing.cancelled() and routing.exception():
+                raise routing.exception()
+            await login
+        finally:
+            if not login.done():  # also on cancel_auth: never leave the login reader running
+                login.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await login
 
     async def auth_input(self, value):
         if self.auth.get('provider')!='anthropic' or not self.auth_process or self.auth_process.returncode is not None:

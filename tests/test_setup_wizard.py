@@ -255,6 +255,107 @@ async def test_claude_runtime_installs_while_user_logs_in(wizard, monkeypatch, t
 
 
 @pytest.mark.asyncio
+async def test_claude_routing_is_written_while_user_logs_in(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    routed = asyncio.Event()
+
+    async def configure(key, value):
+        if key == 'fallback_providers':
+            routed.set()
+    instance.configure = AsyncMock(side_effect=configure)
+    fake_claude_login(monkeypatch, tmp_path, [0])
+    original = setup.asyncio.create_subprocess_exec
+
+    async def login_output(_size=-1):
+        # The user pastes the code only after every routing write has already finished.
+        await asyncio.wait_for(routed.wait(), 2)
+        return b''
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:3] == ('auth', 'add'):
+            process.stdout.read = login_output
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await instance.auth_task
+
+    assert instance.auth['phase'] == 'connected'
+    assert [call.args for call in instance.configure.await_args_list] == [
+        ('auth.adopt_external_logins', 'false'), ('model.provider', 'anthropic'),
+        ('model.default', 'claude-opus-5'), ('fallback_providers', '[]')]
+
+
+@pytest.mark.asyncio
+async def test_claude_login_warms_gateway_after_runtime_install(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    instance.configure = AsyncMock()
+    launched = fake_claude_login(monkeypatch, tmp_path, [0])
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await instance.auth_task
+    await instance.gateway_warmup
+
+    commands = [args[:2] for args in launched]
+    # A running Hermes locks its packages on Windows, so the gateway starts only after the install.
+    assert commands.index(('gateway', 'ensure')) > commands.index(('pm', 'install'))
+    assert instance.auth['phase'] == 'connected'
+
+
+@pytest.mark.asyncio
+async def test_failed_login_restores_previous_routing(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    setup.CONFIG.update(ai_connected=True, hermes_provider='openai-codex', hermes_model='gpt-6.1-terra')
+    instance.configure = AsyncMock()
+    fake_claude_login(monkeypatch, tmp_path, [0])
+    original = setup.asyncio.create_subprocess_exec
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:3] == ('auth', 'add'):
+            await asyncio.sleep(0.05)  # let the routing writes run first
+            process.returncode = 1
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await instance.auth_task
+
+    assert instance.auth['phase'] == 'error'
+    assert [call.args for call in instance.configure.await_args_list][-2:] == [
+        ('model.provider', 'openai-codex'), ('model.default', 'gpt-6.1-terra')]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_login_leaves_no_background_work(wizard, monkeypatch, tmp_path):
+    instance, _, _ = wizard
+    instance.configure = AsyncMock()
+    fake_claude_login(monkeypatch, tmp_path, [0])
+    original = setup.asyncio.create_subprocess_exec
+    reading = asyncio.Event()
+
+    async def never_ends(_size=-1):
+        reading.set()
+        await asyncio.Event().wait()
+
+    async def create(*args, **kwargs):
+        process = await original(*args, **kwargs)
+        if args[1:3] == ('auth', 'add'):
+            process.stdout.read = never_ends
+        return process
+    monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', create)
+
+    await instance.start_auth('anthropic', 'claude-opus-5', True)
+    await asyncio.wait_for(reading.wait(), 2)
+    await instance.cancel_auth()
+    await asyncio.sleep(0)
+
+    assert instance.auth['phase'] == 'idle'
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+@pytest.mark.asyncio
 async def test_failed_claude_login_stops_runtime_install(wizard, monkeypatch, tmp_path):
     instance, _, _ = wizard
     instance.configure = AsyncMock()
@@ -315,7 +416,10 @@ async def test_desktop_login_recovers_from_config_write_error(wizard, monkeypatc
     browser = AsyncMock()
     on_error = AsyncMock()
     errors = []
-    launch = AsyncMock()
+    # The login waits for the user while the parallel routing write fails.
+    waiting = SimpleNamespace(returncode=0, wait=AsyncMock(return_value=0),
+                              stdout=SimpleNamespace(read=lambda _size=-1: asyncio.Event().wait()))
+    launch = AsyncMock(return_value=waiting)
     monkeypatch.setattr(setup.asyncio, 'create_subprocess_exec', launch)
     app = DesktopSetup.__new__(DesktopSetup)
     app.wizard = instance
@@ -323,10 +427,9 @@ async def test_desktop_login_recovers_from_config_write_error(wizard, monkeypatc
     app.test_ai = on_error
 
     await instance.start_auth('openai-codex', 'gpt-6.1-terra', open_browser=browser, on_config_error=errors.append)
-    await app.verify_login(instance.auth_task)
+    await asyncio.wait_for(app.verify_login(instance.auth_task), 2)
     assert instance.auth['phase'] == 'error' and 'profil' in instance.auth['message']
     assert len(errors) == 1
-    launch.assert_not_awaited()
     on_error.assert_not_awaited()
 
     instance.configure.side_effect = None
@@ -337,8 +440,9 @@ async def test_desktop_login_recovers_from_config_write_error(wizard, monkeypatc
     await app.verify_login(instance.auth_task)
     browser.assert_awaited_once_with(url)
     on_error.assert_awaited_once()
-    assert launch.call_args.args[-3:] == ('--browser', '--priority', '0')
-    assert not {'PYTHONPATH', 'UV_PROJECT_ENVIRONMENT'} & launch.call_args.kwargs['env'].keys()
+    login = next(call for call in launch.call_args_list if call.args[1:3] == ('auth', 'add'))
+    assert login.args[-3:] == ('--browser', '--priority', '0')
+    assert not {'PYTHONPATH', 'UV_PROJECT_ENVIRONMENT'} & login.kwargs['env'].keys()
     assert instance.auth['phase'] == 'connected' and app.ai_check == {'phase':'done'}
 
 def test_message_rules_idempotency_and_seen_state(tmp_path,monkeypatch):
