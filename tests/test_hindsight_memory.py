@@ -11,6 +11,7 @@ SETTINGS = {
     "api_key": CONFIG["key"],
     "bank_id": "agent-abc123",
     "recall_additional_banks": ["vault-abc123"],
+    "recall_types": ["observation", "world", "experience"],
 }
 
 

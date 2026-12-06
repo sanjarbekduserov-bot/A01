@@ -133,6 +133,8 @@ def _hermes_settings(config):
         api_key=config["key"],
         bank_id=agent_bank,
         recall_additional_banks=[config["bank"]],
+        # The local server runs without an LLM, so it never builds observations; recall raw facts too.
+        recall_types=["observation", "world", "experience"],
     )
 
 
