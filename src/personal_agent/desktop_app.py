@@ -516,7 +516,12 @@ class DesktopApi:
                     if environment != 'local' or path is None:
                         raise ValueError('Faylni shu kompyuterda qayta tanlang.')
                     args = {'text': args.get('text', ''), 'attachment': str(path)}
-                result = self._rpc(environment,action,args,timeout=420)
+                if action == 'project-work':
+                    from .projects import CODING_SECONDS
+                    timeout = CODING_SECONDS + 120
+                else:
+                    timeout = 420
+                result = self._rpc(environment,action,args,timeout=timeout)
                 if action == 'project-save':
                     self._refresh(environment)
                 return {'ok':True,'result':result}

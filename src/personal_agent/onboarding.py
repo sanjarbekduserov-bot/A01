@@ -30,6 +30,7 @@ def install_skill():
     install_office_skill()
     install_bundled_skills('instagram_skills')
     install_bundled_skills('uz_skills')
+    install_bundled_skills('ecc_skills')
     skill=HERMES_HOME/'skills/hpa-personal-agent/SKILL.md';skill.parent.mkdir(parents=True,exist_ok=True)
     prefix = command_prefix()
     body=f'''---
@@ -144,12 +145,14 @@ Payments, destructive actions, security changes and sensitive disclosures requir
 def install_bundled_skills(folder):
     from .wiki_store import atomic
 
-    for source in sorted(Path(__file__).with_name(folder).glob('*/SKILL.md')):
-        target = HERMES_HOME / 'skills' / source.parent.name / 'SKILL.md'
-        body = source.read_text(encoding='utf-8').replace('{{A01}}', command_prefix())
-        if not target.is_file() or target.read_text(encoding='utf-8') != body:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            atomic(target, body)
+    # Reference files beside SKILL.md (linked from it) are copied too.
+    for skill in sorted(Path(__file__).with_name(folder).glob('*/SKILL.md')):
+        for source in sorted(skill.parent.glob('*.md')):
+            target = HERMES_HOME / 'skills' / skill.parent.name / source.name
+            body = source.read_text(encoding='utf-8').replace('{{A01}}', command_prefix())
+            if not target.is_file() or target.read_text(encoding='utf-8') != body:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                atomic(target, body)
 
 
 def install_office_skill():

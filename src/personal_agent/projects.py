@@ -10,6 +10,9 @@ from filelock import FileLock
 from .setup_wizard import private_json
 from .voice_common import APP_HOME
 
+# Coding means reading, testing and fixing in a loop; a chat-sized budget cuts it off half-way.
+CODING_SECONDS = 1800
+
 
 def all_projects():
     path = APP_HOME / "projects.json"
@@ -68,7 +71,8 @@ async def work(identity, text):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 8000:
         raise ValueError("Loyiha vazifasini kiriting.")
     project = lookup(identity)
-    return await run_task(text, session_key="project-" + identity, project=project)
+    return await run_task(text, session_key="project-" + identity, project=project,
+                          reasoning="high", timeout=CODING_SECONDS)
 
 
 def claude(project_id=None):
