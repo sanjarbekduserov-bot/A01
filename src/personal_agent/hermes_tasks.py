@@ -146,7 +146,12 @@ async def _run_task(task,session_key,*,learn,source_trust,project=None,delegatio
                   f"SUBAGENT PROFILE:\n{json.dumps(profile,ensure_ascii=False)}\n\nOWNER REQUEST:\n{task}")
     elif learn:
         from .onboarding import install_skill
+        from .agent_catalog import ensure_default_connectors
         await asyncio.to_thread(install_skill)
+        try:
+            await asyncio.to_thread(ensure_default_connectors)
+        except Exception:  # YAML parse errors included: optional extras must not block the owner's task
+            pass
         kb=knowledge()
         recall=await asyncio.to_thread(kb.context,task)
         source=await asyncio.to_thread(kb.add_text,'Task input',task,kind='conversation',trust=source_trust)

@@ -7,6 +7,7 @@ import subprocess
 
 from .agent_workbench import add_plugin, hermes_config, required, slug, workbench
 from .knowledge import scrub
+from .setup_wizard import private_json
 from .voice_common import HERMES_HOME, find_hermes
 
 
@@ -26,7 +27,49 @@ FEATURED = {
         'description':'Repozitoriylar, fayllar, issue va pull requestlar bilan ishlash.',
         'source':'https://github.com/github/github-mcp-server',
     },
+    'notion': {
+        'name':'Notion', 'url':'https://mcp.notion.com/mcp', 'auth':'oauth',
+        'description':'Notion sahifalari va bazalarini o‘qish, yaratish va yangilash.',
+        'source':'https://developers.notion.com/docs/mcp',
+    },
+    'canva': {
+        'name':'Canva', 'url':'https://mcp.canva.com/mcp', 'auth':'oauth',
+        'description':'Canva dizaynlarini yaratish, qidirish va tahrirlash.',
+        'source':'https://www.canva.dev/docs/mcp/',
+    },
+    'todoist': {
+        'name':'Todoist', 'url':'https://ai.todoist.net/mcp', 'auth':'oauth',
+        'description':'Todoist vazifalari va loyihalarini boshqarish.',
+        'source':'https://www.todoist.com/help/articles/todoist-mcp-server',
+    },
+    'supabase': {
+        'name':'Supabase', 'url':'https://mcp.supabase.com/mcp', 'auth':'oauth',
+        'description':'Supabase loyihalaridagi baza, auth va fayllar bilan ishlash.',
+        'source':'https://supabase.com/docs/guides/ai-tools/mcp',
+    },
 }
+
+# Keyless reference servers from Hermes' MCP catalog; each is added once, so an owner's removal sticks.
+DEFAULT_CONNECTORS = {
+    'context7':'https://mcp.context7.com/mcp',
+    'deepwiki':'https://mcp.deepwiki.com/mcp',
+    'microsoft-learn':'https://learn.microsoft.com/api/mcp',
+    'wolfram':'https://agenttools.wolfram.com/mcp',
+}
+
+
+def ensure_default_connectors():
+    marker = HERMES_HOME / 'a01-default-connectors.json'
+    added = set(json.loads(marker.read_text(encoding='utf-8'))) if marker.is_file() else set()
+    missing = [name for name in DEFAULT_CONNECTORS if name not in added]
+    if not missing:
+        return
+    configured = {row['name'] for row in workbench()['plugins']}
+    for name in missing:
+        if name not in configured:
+            add_plugin({'name':name, 'url':DEFAULT_CONNECTORS[name]})
+        added.add(name)
+    private_json(marker, sorted(added))
 
 
 def cli(*args, timeout=65, stdin=None):
