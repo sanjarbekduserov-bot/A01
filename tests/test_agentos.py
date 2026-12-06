@@ -70,6 +70,7 @@ async def test_project_uses_persisted_directory_and_context(monkeypatch, tmp_pat
     assert spawn.await_args.kwargs["env"]["TERMINAL_CWD"] == str(folder)
     prompt = process.communicate.await_args.args[0].decode()
     assert "Travel planning" in prompt and "Keep citations" in prompt
+    assert hermes_tasks.MISSING_TOOL_GUIDANCE in prompt
 
 
 async def test_phone_link_authentication_and_shared_vault(tmp_path, monkeypatch):
