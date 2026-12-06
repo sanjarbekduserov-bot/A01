@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from contextlib import closing
 
@@ -83,6 +83,60 @@ def save_session(key,sid,old):
     with connect(STATE/'sessions.sqlite3') as db:
         db.execute("INSERT OR REPLACE INTO agent_sessions VALUES(?,?,?,?)",(
             key,sid,(old['turns']+1 if old else 1),old['started'] if old else timestamp()))
+
+
+# Hermes retries a failing provider about once a second with no cap, inside the gateway.
+LOOP_FAILURES = 15
+LOOP_WINDOW_SECONDS = 60
+LOOP_CHECK_SECONDS = 10
+LOOP_TAIL_BYTES = 512 * 1024
+PROVIDER_LOOP = ('Hermes AI xizmati xato berib, to‘xtovsiz qayta urinayotgan edi, shuning uchun A01 uni to‘xtatdi. '
+                 'AI hisobini yoki API kalit balansini tekshiring.')
+FAILURE_LINE = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ ERROR agent\.chat_completion_helpers: Streaming failed', re.M)
+
+
+class ProviderRetryLoop(Exception):
+    pass
+
+
+def provider_retry_loop(since):
+    """True when Hermes logged a burst of provider failures after `since` (a naive local datetime)."""
+    log = HERMES_HOME / 'logs' / 'agent.log'
+    try:
+        with open(log, 'rb') as file:
+            file.seek(max(0, file.seek(0, os.SEEK_END) - LOOP_TAIL_BYTES))
+            text = file.read().decode('utf-8', errors='replace')
+    except OSError:
+        return False
+    after = max(since, datetime.now() - timedelta(seconds=LOOP_WINDOW_SECONDS)).strftime('%Y-%m-%d %H:%M:%S')
+    return sum(stamp >= after for stamp in FAILURE_LINE.findall(text)) >= LOOP_FAILURES
+
+
+async def communicate_watched(process, data, limit):
+    """process.communicate() with a timeout that also gives up on a provider retry loop."""
+    since = datetime.now()
+    deadline = time.monotonic() + limit
+    waiter = asyncio.ensure_future(process.communicate(data))
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise asyncio.TimeoutError
+            done, _ = await asyncio.wait({waiter}, timeout=min(LOOP_CHECK_SECONDS, left))
+            if done:
+                return waiter.result()
+            if await asyncio.to_thread(provider_retry_loop, since):
+                raise ProviderRetryLoop
+    finally:
+        waiter.cancel()
+
+
+def stop_gateway():
+    from .agent_catalog import cli
+    try:
+        cli('gateway', 'stop', timeout=60)
+    except ValueError:  # best effort: the owner still gets the error, and the next chat restarts the gateway
+        pass
 
 
 def parse_result(stdout):
@@ -268,10 +322,14 @@ async def _run_task(task,session_key,*,learn,source_trust,project=None,delegatio
             return {'ok':False,'error':HERMES_MISSING}
         try:
             limit = CONFIG['hermes_timeout_seconds'] if timeout is None else timeout
-            stdout,stderr=await asyncio.wait_for(process.communicate(prompt.encode()),limit)
-        except (asyncio.TimeoutError,asyncio.CancelledError) as error:
+            stdout,stderr=await communicate_watched(process,prompt.encode(),limit)
+        except (asyncio.TimeoutError,asyncio.CancelledError,ProviderRetryLoop) as error:
             if process.returncode is None: process.kill();await process.wait()
             if isinstance(error,asyncio.CancelledError): raise
+            if isinstance(error,ProviderRetryLoop):
+                # The loop runs in the gateway, so killing the client alone would not end it.
+                await asyncio.to_thread(stop_gateway)
+                return {'ok':False,'error_code':'provider_loop','error':PROVIDER_LOOP}
             return {'ok':False,'error_code':'timeout',
                     'error':'Hermes timed out; the gateway task may still be running, so it was not replayed'}
     finally:
