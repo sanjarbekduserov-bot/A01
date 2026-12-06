@@ -72,6 +72,24 @@ def ensure_default_connectors():
     private_json(marker, sorted(added))
 
 
+PENDING = 'a01-dependencies-pending'
+DEPENDENCY_ATTEMPTS = 3
+
+
+def install_pending_dependencies():
+    """Run before A01 starts Hermes; gives up after a few failed starts so offline launches stay fast."""
+    pending = HERMES_HOME / PENDING
+    if not pending.is_file():
+        return
+    tries = int(pending.read_text() or 0)
+    if tries >= DEPENDENCY_ATTEMPTS:
+        pending.unlink()
+        return
+    pending.write_text(str(tries + 1))
+    cli('pm', 'install', timeout=900)
+    pending.unlink()
+
+
 def cli(*args, timeout=65, stdin=None):
     env = dict(os.environ, HERMES_HOME=str(HERMES_HOME), PYTHONUTF8='1',
                PYTHONIOENCODING='utf-8', NO_COLOR='1', COLUMNS='140')
@@ -153,6 +171,9 @@ def install(data):
         output = cli('skills','install','--yes','--',source, timeout=160)
     elif group == 'plugins':
         output = cli('plugins','install','--yes-deps','--no-enable','--',source, timeout=180)
+        # A running Hermes locks its packages on Windows; the launcher installs them before the next start.
+        (HERMES_HOME / PENDING).write_text('0')
+        output += '\nKutubxonalari keyingi ishga tushishda o‘rnatiladi: A01 ni qayta ishga tushiring.'
     elif group == 'connectors':
         name = slug({'name':source})
         preset = FEATURED.get(name)

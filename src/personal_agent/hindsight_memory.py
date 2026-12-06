@@ -348,9 +348,14 @@ if __name__ == "__main__":
     from filelock import Timeout
 
     if sys.argv[1:] == ["--prepare-hermes"]:
+        from .agent_catalog import install_pending_dependencies
         from .voice_common import STATE
 
-        prepare_hermes(STATE)
+        # The launchers run this before A01 starts Hermes, the only time its packages are unlocked.
+        try:
+            install_pending_dependencies()
+        finally:
+            prepare_hermes(STATE)
         raise SystemExit
     try:
         sync(Knowledge())
