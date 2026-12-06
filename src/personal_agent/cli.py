@@ -193,6 +193,9 @@ def main(argv=None):
         elif argv and argv[0]=='law':
             from .lexuz import command
             result=command(argv[1:])
+        elif argv and argv[0]=='bank':
+            from .bank_statement import command
+            result=command(argv[1:])
         elif argv and argv[0]=='disk':
             from .disk_cleanup import command
             result=command(argv[1:])

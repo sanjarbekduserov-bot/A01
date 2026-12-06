@@ -32,4 +32,5 @@ def test_accountant_skill_reads_law_live_and_sets_a_monthly_calendar(tmp_path, m
     onboarding.install_bundled_skills("uz_skills")
     body = (tmp_path / "skills" / "uz-buxgalter" / "SKILL.md").read_text(encoding="utf-8")
     assert "A01-CLI law read -4674902" in body
+    assert "A01-CLI bank read FILE" in body and "A01-CLI memory watch-folder PATH" in body
     assert body.count("A01-CLI telegram schedule --kind task --repeat monthly") == 3

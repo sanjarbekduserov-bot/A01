@@ -37,10 +37,18 @@ Update the note when the owner reports a change.
 - **Taxes for a period:** compute VAT, turnover tax or profit tax from the owner's figures; show the formula, rate source and due date.
 - **Threshold watch:** compare the turnover since 1 January with the general-regime threshold; warn early when it is within 20%.
 - **Benefits (imtiyozlar):** from the profile, search the Code and decrees for benefits matching the activity, region and status; for each give the article, the conditions (for example wages of at least 2 minimum wages and 3+ employees for property and land tax benefits from 2026) and whether the company meets them. Mark a benefit "check with the tax office" when a condition is unclear.
-- **Bank statement:** read the file, propose a posting (Dt/Kt, amount, counterparty, purpose) per line, show one table and wait for approval.
+- **Bank statement:** read it with `{{A01}} bank read FILE` (1CClientBankExchange `.txt` or the bank's Excel «Сведения о работе счета» `.xlsx`). If `check.ok` is `false`, the rows do not add up to the bank's totals: post nothing and tell the owner. Otherwise propose a posting per row (date, Dt/Kt, amount, currency, CBU rate for foreign currency, counterparty and STIR, purpose) in one table and wait for approval.
 - **Akt sverka, invoices, acts, contracts:** use the uz-hisob-faktura and uz-shartnoma skills; reconciliations as XLSX.
 - **Financial statements:** draft form 1 (balance) and form 2 (financial results) from the owner's trial balance (oborot-saldo); check that the balance agrees.
 - **Penalty (penya):** per day 1/300 of the Central Bank refinancing rate on the unpaid tax; read both the article and the current rate first.
+
+## Bank and documents folder
+
+When the owner names the folder where bank statements and primary documents land, index it once so new files reach memory on their own: `{{A01}} memory watch-folder PATH`. When asked about new payments, read the newest statement in that folder with `bank read`.
+
+## 1C
+
+There is no direct 1C link. Work from 1C exports the owner saves into the watched folder: the bank exchange file (`kl_to_1c.txt`), the trial balance (oborot-saldo) and reports as XLSX. Give postings as a table the owner enters or imports in 1C; never ask for the 1C password.
 
 ## Tax calendar
 
