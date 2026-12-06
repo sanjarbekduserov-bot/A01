@@ -12,8 +12,8 @@ from contextlib import closing
 
 from .database import connect
 from .knowledge import Knowledge, timestamp, scrub
-from .voice_common import (BOT_CALL_GUIDANCE, CONFIG, CONFIG_PATH, HERMES_HOME, ROOT, STATE, bot_only,
-                           configured_secret, find_hermes, hermes_environment)
+from .voice_common import (BILLING_KEYS, BOT_CALL_GUIDANCE, CONFIG, CONFIG_PATH, HERMES_HOME, ROOT, STATE, bot_only,
+                           find_hermes, hermes_environment)
 from .personalization import context as personal_context
 
 LOCKS = {}
@@ -190,20 +190,11 @@ async def _run_task(task,session_key,*,learn,source_trust,project=None,delegatio
     env = hermes_environment()
     if project:
         env['TERMINAL_CWD'] = project['path']
-    # The selected billing route controls which API credentials reach Hermes.
-    env.pop('OPENAI_API_KEY',None)
-    env.pop('ANTHROPIC_API_KEY', None)
-    env.pop('ANTHROPIC_TOKEN',None)
-    env.pop('OPENROUTER_API_KEY', None)
+    # hermes_environment() passes only the selected billing route; an explicit key under test replaces it.
     if api:
-        variable = {'openrouter':'OPENROUTER_API_KEY', 'anthropic':'ANTHROPIC_API_KEY'}[provider]
-        env[variable] = api[1]
-    elif provider == 'openrouter':
-        if key := configured_secret('OPENROUTER_API_KEY'):
-            env['OPENROUTER_API_KEY'] = key
-    elif provider == 'anthropic' and CONFIG.get('anthropic_api_enabled'):
-        if key := configured_secret('ANTHROPIC_API_KEY'):
-            env['ANTHROPIC_API_KEY'] = key
+        for name in BILLING_KEYS:
+            env.pop(name, None)
+        env[{'openrouter':'OPENROUTER_API_KEY', 'anthropic':'ANTHROPIC_API_KEY'}[provider]] = api[1]
     grant = None
     output_dir = None
     if learn:

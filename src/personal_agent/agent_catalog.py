@@ -8,7 +8,7 @@ import subprocess
 from .agent_workbench import add_plugin, hermes_config, required, slug, workbench
 from .knowledge import scrub
 from .setup_wizard import private_json
-from .voice_common import HERMES_HOME, find_hermes
+from .voice_common import HERMES_HOME, find_hermes, hermes_environment
 
 
 FEATURED = {
@@ -91,8 +91,7 @@ def install_pending_dependencies():
 
 
 def cli(*args, timeout=65, stdin=None):
-    env = dict(os.environ, HERMES_HOME=str(HERMES_HOME), PYTHONUTF8='1',
-               PYTHONIOENCODING='utf-8', NO_COLOR='1', COLUMNS='140')
+    env = dict(hermes_environment(), HERMES_HOME=str(HERMES_HOME), NO_COLOR='1', COLUMNS='140')
     try:
         result = subprocess.run(
             [str(find_hermes()), *args], env=env, input=stdin,

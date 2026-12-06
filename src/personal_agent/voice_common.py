@@ -87,6 +87,9 @@ def instance_environment(home=APP_HOME):
                 PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
 
 
+BILLING_KEYS = ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_TOKEN', 'OPENROUTER_API_KEY')
+
+
 def hermes_environment():
     env = dict(os.environ, HERMES_HOME=str(HERMES_HOME), PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
     for name in ('PYTHONHOME', 'PYTHONPATH', 'UV_PROJECT_ENVIRONMENT', 'VIRTUAL_ENV'):
@@ -97,6 +100,15 @@ def hermes_environment():
         # A01 CLI tools can still read that file without exporting it to Hermes.
         if dotenv_values(APP_HOME / '.env', interpolate=False).get('TELEGRAM_BOT_TOKEN'):
             env.pop('TELEGRAM_BOT_TOKEN', None)
+    # Hermes pools every billing key it can see, and the gateway outlives the process that started it.
+    # A stray key (an empty API balance under a subscription login) made it retry once a second.
+    for name in BILLING_KEYS:
+        env.pop(name, None)
+    provider = CONFIG.get('hermes_provider')
+    if provider == 'openrouter' or provider == 'anthropic' and CONFIG.get('anthropic_api_enabled'):
+        name = 'OPENROUTER_API_KEY' if provider == 'openrouter' else 'ANTHROPIC_API_KEY'
+        if key := configured_secret(name):
+            env[name] = key
     return env
 
 
