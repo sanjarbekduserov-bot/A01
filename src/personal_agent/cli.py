@@ -121,6 +121,9 @@ def backup(path):
     return {'ok':True,'backup':str(target),'includes_credentials':False}
 
 
+HOST_KEYS=('hermes_bin','hermes_home','control_port')
+
+
 def restore(path):
     try:
         if control().get('ready'):raise ValueError('Stop this instance before restoring')
@@ -135,12 +138,17 @@ def restore(path):
                 raise ValueError('Invalid backup path')
             target=(APP_HOME/name).resolve()
             if APP_HOME not in target.parents:raise ValueError('Invalid backup path')
-            allowed=(name in {'manifest.json','config.json','data/knowledge.sqlite3','data/scheduler.sqlite3','data/sessions.sqlite3','data/message-inbox.sqlite3','data/hud.sqlite3','data/desktop-tasks.sqlite3','data/telegram-workflows.sqlite3'} or
+            allowed=(name in {'manifest.json','config.json','data/knowledge.sqlite3','data/scheduler.sqlite3','data/sessions.sqlite3','data/message-inbox.sqlite3','data/hud.sqlite3','data/desktop-tasks.sqlite3','data/telegram-workflows.sqlite3','data/telegram-bot-messages.sqlite3'} or
                      name.startswith('inbox/') or any(name.startswith('data/'+folder+'/') for folder in ['sources','wiki','downloads','vault']))
             if not allowed:raise ValueError('Unexpected file in knowledge backup')
         for name in names:
             if name=='manifest.json' or name.endswith('/'):continue
-            target=APP_HOME/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(archive.read(name))
+            target=APP_HOME/name;target.parent.mkdir(parents=True,exist_ok=True);data=archive.read(name)
+            if name=='config.json' and target.is_file():
+                # Hermes paths and the control port belong to this host, not the one that made the backup.
+                local=json.loads(target.read_text(encoding='utf-8'))
+                data=json.dumps({**json.loads(data),**{k:local[k] for k in HOST_KEYS if k in local}},ensure_ascii=False,indent=2).encode()
+            target.write_bytes(data)
     # Hermes session IDs belong to the original gateway. Keep their source archive, start fresh on this host.
     from .database import connect
     with connect() as db:

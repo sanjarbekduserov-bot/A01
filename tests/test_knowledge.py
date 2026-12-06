@@ -159,3 +159,24 @@ def test_learning_lease_recovers_without_second_restart(kb):
         next(j for j in state['jobs'] if j['id']==claimed['id'])['lease_at']='2000-01-01T00:00:00+00:00'
         kb._save(state)
     assert kb.claim_learning()['id']==claimed['id']
+
+
+def test_restore_moves_a_bot_instance_to_another_host(tmp_path,monkeypatch):
+    from personal_agent import cli
+    import sqlite3
+    from contextlib import closing
+    monkeypatch.setattr(cli,'control',lambda:(_ for _ in ()).throw(OSError()))
+    old=tmp_path/'old';(old/'data').mkdir(parents=True)
+    (old/'config.json').write_text(json.dumps({'owner_name':'Owner','hermes_home':'C:/old/hermes','control_port':1}))
+    with closing(sqlite3.connect(old/'data'/'telegram-bot-messages.sqlite3')) as db:
+        db.execute('CREATE TABLE proof(value TEXT)');db.execute("INSERT INTO proof VALUES('bot')");db.commit()
+    monkeypatch.setattr(cli,'APP_HOME',old);monkeypatch.setattr(cli,'STATE',old/'data')
+    archive=tmp_path/'backup.zip';cli.backup(archive)
+    new=tmp_path/'new';(new/'data').mkdir(parents=True)
+    (new/'config.json').write_text(json.dumps({'owner_name':'Test','hermes_home':'D:/new/hermes','control_port':2}))
+    monkeypatch.setattr(cli,'APP_HOME',new);monkeypatch.setattr(cli,'STATE',new/'data')
+    cli.restore(archive)
+    with closing(sqlite3.connect(new/'data'/'telegram-bot-messages.sqlite3')) as db:
+        assert db.execute('SELECT value FROM proof').fetchone()[0]=='bot'
+    # Knowledge and preferences move; this host's Hermes paths and port stay.
+    assert json.loads((new/'config.json').read_text())=={'owner_name':'Owner','hermes_home':'D:/new/hermes','control_port':2}
