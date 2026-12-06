@@ -34,4 +34,14 @@ Write in Uzbek (Latin script unless the owner prefers Cyrillic), short and scann
 3. **Yangiliklar** — 3 to 5 items, one line each, with source and publication time.
 4. **Valyuta kursi (MB)** — USD, EUR, RUB: rate in so'm, daily change, the date the bank set it.
 
-End with at most one suggested next action. To repeat the briefing every day, schedule it with `{{A01}} telegram schedule --kind task --at ISO_DATETIME_WITH_TIMEZONE --text "Kunlik brifing"` only after the owner confirms the time.
+End with at most one suggested next action.
+
+## Every morning
+
+When the owner asks for the briefing every day, confirm the local time, check `{{A01}} telegram jobs` for an existing daily briefing so it is not doubled, then schedule:
+
+```text
+{{A01}} telegram schedule --kind task --repeat daily --at ISO_DATETIME_WITH_TIMEZONE --text "Kunlik brifing: uz-kunlik-brifing skilli bo'yicha tayyorla"
+```
+
+A01 runs it each day and sends the result to the owner in Telegram. To stop it, `{{A01}} telegram cancel --id JOB_ID`.

@@ -17,4 +17,7 @@ def test_bundled_skills_install_with_the_instance_command(tmp_path, monkeypatch)
         front = re.match(r"---\nname: (.+)\ndescription: (.+)\n---\n", body)
         assert front and front.group(1) == name and len(front.group(2)) <= 240
         assert "{{A01}}" not in body
-    assert "A01-CLI hud news" in (tmp_path / "skills" / "uz-kunlik-brifing" / "SKILL.md").read_text(encoding="utf-8")
+    briefing = (tmp_path / "skills" / "uz-kunlik-brifing" / "SKILL.md").read_text(encoding="utf-8")
+    assert "A01-CLI hud news" in briefing
+    # A daily briefing that is scheduled once runs only once.
+    assert "A01-CLI telegram schedule --kind task --repeat daily" in briefing
