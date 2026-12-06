@@ -2,7 +2,10 @@ import re
 
 from personal_agent import onboarding
 
-UZ_SKILLS = {"uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill"}
+UZ_SKILLS = {
+    "uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill",
+    "uz-hisob-faktura", "uz-savdo-hisoboti", "uz-telegram-post", "uz-shartnoma",
+}
 
 
 def test_bundled_skills_install_with_the_instance_command(tmp_path, monkeypatch):
