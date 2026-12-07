@@ -737,7 +737,8 @@ def main():
             (APP_HOME / WINDOW_FILE).unlink(missing_ok=True)
         # Release before the ~12 s gateway stop, or a relaunch meanwhile finds no window and does nothing.
         lock.release()
-        stop_hermes_gateway()
+        if CONFIG.get('ai_verified'):  # without a verified AI account no chat could have started a gateway
+            stop_hermes_gateway()
 
 
 if __name__ == '__main__':

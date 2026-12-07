@@ -304,7 +304,8 @@ def probe(root, project, launcher):
                     raise RuntimeError(f"{result.get('error')}\n{details}")
                 import psutil
                 try:
-                    psutil.Process(result['pid']).wait(timeout=15)
+                    # Closing the app also stops the Hermes gateway, which takes about 12 s.
+                    psutil.Process(result['pid']).wait(timeout=60)
                 except psutil.NoSuchProcess:
                     pass
                 print(result)
