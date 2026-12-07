@@ -193,6 +193,9 @@ def main(argv=None):
         elif argv and argv[0]=='law':
             from .lexuz import command
             result=command(argv[1:])
+        elif argv and argv[0]=='customers':
+            from .customer_bot import command
+            result=command(argv[1:])
         elif argv and argv[0]=='bank':
             from .bank_statement import command
             result=command(argv[1:])

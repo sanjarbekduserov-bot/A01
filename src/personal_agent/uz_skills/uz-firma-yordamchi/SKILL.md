@@ -43,6 +43,17 @@ Propose at most three, with the exact time, and schedule only the ones the owner
 
 For tax deadlines follow the calendar section of uz-buxgalter. If the owner names a folder for documents or bank statements, index it with `{{A01}} memory watch-folder PATH`.
 
-## 4. Handover
+## 4. Customer bot (optional)
+
+If customers should get answers in the company's Telegram bot, prepare `mijozlar.md` with only public facts: products and prices, address, hours, delivery, payment methods, frequent questions. Show it to the owner; nothing private (taxes, bank, staff, contracts) goes in it. After approval:
+
+```text
+{{A01}} customers knowledge mijozlar.md
+{{A01}} customers on
+```
+
+The bot then answers strangers only from that file, with no tools and no access to memory. Questions it cannot answer and orders with phone numbers go to the owner; the owner's reply to that notice goes back to the customer. The owner can switch it with `/mijozlar_on` and `/mijozlar_off`. When the facts change, run `customers knowledge` again.
+
+## 5. Handover
 
 End with a short list: what was saved, which jobs run and when, five example requests the owner can send tomorrow, and what the owner still has to connect (AI subscription, Telegram, folders). Everything you prepare is a draft: the owner signs, sends and pays.

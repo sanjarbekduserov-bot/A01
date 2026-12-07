@@ -16,10 +16,15 @@ from zipfile import BadZipFile
 import aiohttp
 from filelock import FileLock
 
+from . import customer_bot
 from .setup_wizard import private_json, save_secret
 from .voice_common import BOT_CALL_GUIDANCE, CONFIG, CONFIG_PATH, HERMES_HOME, STATE, bot_only, configured_secret
 
 STATE_FILE = STATE / 'telegram-bot.json'
+CUSTOMER_COMMANDS = ('/mijozlar_on', '/mijozlar_off')
+CUSTOMER_SLOTS = asyncio.Semaphore(3)
+CUSTOMER_TASKS = set()
+MAX_CUSTOMER_TASKS = 50
 PID_FILE = STATE / 'telegram-bot.pid.json'
 LOG = logging.getLogger(__name__)
 
@@ -279,6 +284,11 @@ async def handle_message(client, token, state, msg, run_task):
     from . import telegram_desktop
 
     desktop = private and msg.get('from', {}).get('id') == owner and not msg.get('forward_origin')
+    if desktop and command in CUSTOMER_COMMANDS:
+        return await send(customer_switch(command == '/mijozlar_on'))
+    if desktop and await customer_bot.route_owner_reply(
+            msg, send=lambda chat, reply: call(client, token, 'sendMessage', chat_id=chat, text=reply)):
+        return
     if desktop and bot_only() and msg.get('text') and call_request(text, state.get('username', '')):
         return await send(BOT_CALL_GUIDANCE)
     if desktop and msg.get('text'):
@@ -442,7 +452,36 @@ def media_message(msg):
 def quick_private(msg, state):
     text = (msg.get('text') or '').strip()
     command, _ = command_for(text, state.get('username', ''))
-    return not media_message(msg) and (command == '/start' or text.casefold().rstrip('!.') == 'salom')
+    handoff = str((msg.get('reply_to_message') or {}).get('message_id')) in customer_bot.load().get('handoffs', {})
+    return not media_message(msg) and (command in ('/start', *CUSTOMER_COMMANDS) or handoff
+                                       or text.casefold().rstrip('!.') == 'salom')
+
+
+def customer_switch(on):
+    try:
+        customer_bot.command(['on' if on else 'off'])
+    except ValueError as error:
+        return str(error)
+    return ('Mijozlar boti yoqildi: begona odamlarga faqat mijozlar uchun maʼlumotdan javob beraman.' if on
+            else 'Mijozlar boti oʻchirildi.')
+
+
+def spawn_customer(token, state, msg, run_task):
+    async def reply():
+        async with CUSTOMER_SLOTS, aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as client:
+            try:
+                await customer_bot.handle_customer(
+                    msg, owner_chat(state), run_task=run_task,
+                    send=lambda chat, text: call(client, token, 'sendMessage', chat_id=chat, text=text))
+            except Exception as error:
+                LOG.warning('Customer reply failed: %s', type(error).__name__)
+    if len(CUSTOMER_TASKS) >= MAX_CUSTOMER_TASKS:  # a flood is dropped rather than queued without end
+        LOG.warning('Customer queue full; a message was dropped')
+        return
+    # Customer answers take minutes; polling must not wait for them.
+    task = asyncio.create_task(reply())
+    CUSTOMER_TASKS.add(task)
+    task.add_done_callback(CUSTOMER_TASKS.discard)
 
 
 async def owner_worker(archive, state, ready, run_task):
@@ -510,6 +549,9 @@ async def poll_updates(caught_up, state, archive, ready, run_task, updates_types
                                 reply_parameters={'message_id':msg['message_id'], 'allow_sending_without_reply':True}), 8)
                         except (ValueError, TimeoutError):
                             LOG.warning('Bot could not confirm receipt of an owner update')
+                    elif private and chat.get('id') != owner_chat(state):
+                        if not msg.get('from', {}).get('is_bot') and customer_bot.enabled():
+                            spawn_customer(token, state, msg, run_task)
                     elif msg:
                         try:
                             await handle_message(client,token,state,msg,run_task)
