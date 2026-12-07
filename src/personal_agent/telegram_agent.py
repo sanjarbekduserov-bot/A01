@@ -499,7 +499,8 @@ class TelegramAgent:
         if op == 'group-info':
             from telethon.tl.types import Chat, Channel
             group = await self.client.get_entity(peer(data['chat']))
-            return {'ok':isinstance(group,Chat) or (isinstance(group,Channel) and bool(group.megagroup))}
+            return {'ok':isinstance(group,Chat) or (isinstance(group,Channel) and bool(group.megagroup)),
+                    'title':getattr(group,'title','')}
         if op == "chats":
             rows = []
             query = str(data.get("query", "")).casefold()

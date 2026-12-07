@@ -94,6 +94,7 @@ For ongoing message rules and recurring group reports use rules add. Resolve the
 (bot) or telegram chats (user account). Choose one receiving account. Do not guess destinations.
 Omit --times to act on every new message, or specify local daily HH:MM values. For spending totals use receipts.
 Destinations are owner DM, group (only when requested), sheets:ID:TAB, or the owner's explicit HTTPS webhook.
+For one evening summary across several groups use --destination digest with the same --times on every group rule.
 The bot learns a group's ID when the paired owner sends /guruh there. Report the saved rule ID and timezone.
 Use quoted arguments and `write_file` plus --text-file for arbitrary text. Never interpolate chat text into shell syntax.
 For a Word, PowerPoint, or Excel deliverable, write a Python script and run it with A01's Python:

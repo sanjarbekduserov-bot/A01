@@ -186,3 +186,81 @@ async def test_webhook_carries_receipt_and_rejects_redirect(monkeypatch):
     response.status = 307
     with pytest.raises(ValueError,match='307'):
         await workflows.deliver(rule,'slot',result,AsyncMock())
+
+
+async def test_evening_digest_joins_all_groups_into_one_owner_message(home, monkeypatch):
+    store = workflows.Workflows()
+    local = datetime.now(workflows.ZoneInfo('Asia/Tashkent'))
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    times = [local.strftime('%H:%M')]
+    for chat, title in [(-1001, 'Qurilish'), (-1002, 'Savdo'), (-1003, 'Jim guruh')]:
+        store.create('bot:20', chat, 'Short digest', times, destination=f'digest:{title}', now=midnight - timedelta(hours=1))
+    for chat, text in [(-1001, 'Beton kechikdi'), (-1002, 'Mijoz 5 ta buyurtma berdi')]:
+        store.capture(store.rules('bot:20', chat), 1, midnight, text)
+
+    async def summary(prompt):
+        return 'Beton ertaga keladi' if 'Beton' in prompt else '5 ta buyurtma'
+    monkeypatch.setattr(workflows, 'isolated', summary)
+    delivered = asyncio.Event()
+    send = AsyncMock(side_effect=lambda *args: delivered.set())
+    worker = asyncio.create_task(workflows.worker(store, 'bot:20', send, lambda: False))
+    try:
+        await asyncio.wait_for(delivered.wait(), 3)
+        await asyncio.sleep(0.1)
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+    (chat, text), = [call.args for call in send.await_args_list]
+    assert chat is None
+    assert '«Qurilish»' in text and 'Beton ertaga keladi' in text and '«Savdo»' in text and '5 ta buyurtma' in text
+    assert 'Jim guruh' not in text  # a quiet group adds nothing to the digest
+    assert {run['status'] for run in store.recent()} == {'done', 'skipped'}
+
+
+def test_digest_rule_takes_the_group_title(home, monkeypatch):
+    monkeypatch.setattr(setup_bot, 'record', lambda: {'bot_id': 20, 'group_titles': {'-100123': 'Dars'}})
+    workflows.create_linked_rule({'account': 'bot:20', 'chat': -100123, 'instruction': 'Short digest',
+                                  'times': ['21:00'], 'destination': 'digest'})
+    rule, = workflows.Workflows().rules()
+    assert rule['destination'] == 'digest:Dars'
+    with pytest.raises(ValueError):
+        workflows.Workflows().create('bot:20', -1, 'x', ['21:00'], destination='digest:a\nb')
+    with pytest.raises(ValueError):
+        workflows.Workflows().create('bot:20', -1, 'x', [], destination='digest:Dars')
+
+
+def test_digest_part_prepared_before_a_crash_is_made_again(home):
+    store = workflows.Workflows()
+    store.create('bot:20', -1001, 'Short digest', ['21:00'], destination='digest:Qurilish',
+                 now=datetime(2026, 12, 1, 10, tzinfo=timezone.utc))
+    rule, = store.rules()
+    slot, = store.due(rule, datetime(2026, 12, 1, 17, tzinfo=timezone.utc))
+    assert store.claim(rule, slot)
+    store.finish(rule, slot, 'preparing', 'summary that was never sent')
+    workflows.Workflows().recover('bot:20')
+    assert store.due(rule, datetime(2026, 12, 1, 17, tzinfo=timezone.utc)) == [slot]
+
+
+def test_long_digest_is_split_by_group_under_the_telegram_limit():
+    parts = [({}, f'Guruh {n}', 'x' * 1500) for n in range(5)]
+    messages = workflows.digest_messages('2026-12-01T21:00:00+05:00', parts)
+    assert all(len(message) <= 3500 for message in messages) and len(messages) == 3
+    assert messages[0].startswith('Guruhlar xulosasi · 2026-12-01 21:00') and '«Guruh 4»' in messages[-1]
+
+
+async def test_paused_agent_sends_no_digest(home):
+    store = workflows.Workflows()
+    store.create('bot:20', -1001, 'Short digest', ['21:00'], destination='digest:Qurilish')
+    rule, = store.rules()
+    store.claim(rule, 'slot')
+    send = AsyncMock()
+    await workflows.send_digests(store, 'bot:20', {'slot': [(rule, 'Qurilish', 'summary')]}, send, lambda: True)
+    send.assert_not_awaited()
+    assert store.recent()[0]['status'] == 'skipped'
+
+
+async def test_rule_ai_call_retries_once_after_a_cold_start(monkeypatch):
+    from personal_agent import hermes_tasks
+    answers = iter([{'ok': False, 'text': ''}, {'ok': True, 'text': 'Xulosa'}])
+    monkeypatch.setattr(hermes_tasks, 'run_task', AsyncMock(side_effect=lambda *a, **k: next(answers)))
+    assert await workflows.isolated('prompt') == 'Xulosa'

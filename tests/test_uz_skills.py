@@ -44,6 +44,7 @@ def test_company_setup_skill_saves_a_profile_and_schedules_only_approved_jobs(tm
     body = (tmp_path / "skills" / "uz-firma-yordamchi" / "SKILL.md").read_text(encoding="utf-8")
     assert "A01-CLI memory ingest-text --title \"Korxona profili\"" in body
     assert "only the ones the owner accepts" in body
+    assert "--destination digest" in body and "/setprivacy" in body
     assert "A01-CLI customers knowledge mijozlar.md" in body and "A01-CLI customers on" in body
     # Every skill the sector table names must ship with A01.
     shipped = UZ_SKILLS | {"instagram-smm"}

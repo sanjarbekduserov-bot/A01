@@ -41,6 +41,16 @@ Propose at most three, with the exact time, and schedule only the ones the owner
 {{A01}} telegram schedule --kind task --repeat weekly --at YYYY-MM-DDT18:00:00+05:00 --text "Haftalik savdo hisoboti: uz-savdo-hisoboti skilli bo'yicha"
 ```
 
+Evening digest of the owner's Telegram groups (one message for all groups): find the groups with `{{A01}} rules groups`
+(bot) or `{{A01}} telegram chats` (user account), then for each group the owner names:
+
+```text
+{{A01}} rules add --account ACCOUNT --chat GROUP_ID --times 20:00 --destination digest --instruction "3 qatorgacha: kim nima va'da qildi, nima kechikdi, nima rahbar javobini kutyapti. Muhim narsa bo'lmasa SKIP"
+```
+
+Use the same time for every group so they arrive as one message. A bot sees ordinary group messages only as a group
+admin or with privacy mode turned off in BotFather (`/setprivacy`); tell the owner this before relying on it.
+
 For tax deadlines follow the calendar section of uz-buxgalter. If the owner names a folder for documents or bank statements, index it with `{{A01}} memory watch-folder PATH`.
 
 ## 4. Customer bot (optional)

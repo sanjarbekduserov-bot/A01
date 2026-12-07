@@ -51,7 +51,10 @@ class Workflows:
             raise ValueError('Vaqt HH:MM shaklida bo‘lsin.')
         if mode == 'receipts' and not times:
             raise ValueError('Chek hisoboti vaqtini kiriting.')
-        if destination not in ('owner','group') and not re.fullmatch(r'sheets:[\w-]+:[^\r\n]{1,150}', destination):
+        if destination.startswith('digest:') and not (times and re.fullmatch(r'digest:[^\r\n]{1,100}', destination)):
+            raise ValueError('Umumiy xulosa uchun guruh nomi va vaqtini kiriting.')
+        if (destination not in ('owner','group') and not destination.startswith('digest:')
+                and not re.fullmatch(r'sheets:[\w-]+:[^\r\n]{1,150}', destination)):
             url = urlsplit(destination)
             if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment:
                 raise ValueError('Hisobot manzilini tekshiring.')
@@ -143,7 +146,10 @@ class Workflows:
 
 async def isolated(prompt):
     from .hermes_tasks import run_task
-    result = await run_task(prompt, session_key='telegram-rule-evidence', learn=False)
+    for _ in range(2):  # the first call after a quiet spell can hit the gateway start deadline
+        result = await run_task(prompt, session_key='telegram-rule-evidence', learn=False)
+        if result.get('ok') and result.get('text','').strip():
+            break
     if not result.get('ok') or not result.get('text','').strip():
         raise ValueError('AI tahlili bajarilmadi.')
     return result['text'].strip()
@@ -233,30 +239,82 @@ async def deliver(rule, slot, result, send):
                 raise ValueError(f'Tizim HTTP {response.status} qaytardi.')
 
 
+async def run_rule(store, account, rule, slot, send, paused):
+    """Prepare one due report. A digest part is returned for the joint owner message instead of being sent."""
+    events = store.evidence(rule,slot)
+    digest = rule['destination'].startswith('digest:')
+    result = Report('SKIP') if digest and not events else await report(store,rule,events)
+    if result.text == 'SKIP' or not any(r['id']==rule['id'] for r in store.rules(account)) or paused():
+        store.finish(rule,slot,'skipped','')
+        return None
+    if digest:
+        # Stays 'preparing' until the joint send: a crash before it lets recover() make the slot due again.
+        store.finish(rule,slot,'preparing',result.text)
+        return rule['destination'].removeprefix('digest:'), result.text
+    if json.loads(rule['times']):
+        result.text = slot + '\n' + result.text
+    store.finish(rule,slot,'delivering',result.text)
+    await deliver(rule,slot,result,send)
+    store.finish(rule,slot,'done',result.text)
+    return None
+
+
+def digest_messages(slot, parts, limit=3500):
+    # One evening message for all groups sharing a digest time; split only where Telegram's length cap forces it.
+    sections = [f"Guruhlar xulosasi · {slot[:16].replace('T',' ')}"] + [f'«{title}»\n{summary}' for _, title, summary in parts]
+    messages = ['']
+    for section in sections:
+        if messages[-1] and len(messages[-1]) + 2 + len(section) > limit:
+            messages.append('')
+        messages[-1] += ('\n\n' if messages[-1] else '') + section
+    return [message[i:i+limit] for message in messages for i in range(0, len(message), limit)]
+
+
+async def send_digests(store, account, digests, send, paused):
+    live = {rule['id'] for rule in store.rules(account)}
+    for slot, parts in digests.items():
+        parts = [part for part in parts if part[0]['id'] in live]
+        if paused() or not parts:
+            for rule, *_ in digests[slot]:
+                store.finish(rule,slot,'skipped','')
+            continue
+        for rule, _, summary in parts:
+            store.finish(rule,slot,'delivering',summary)
+        try:
+            for message in digest_messages(slot, parts):
+                await send(None,message)
+            status = 'done'
+        except Exception as error:
+            status = 'failed'
+            LOG.warning('Group digest delivery failed: %s', type(error).__name__)
+            try:
+                await send(None,f"Guruhlar xulosasi yuborilmadi ({slot}, {type(error).__name__}).")
+            except Exception:
+                LOG.exception('Digest failure notification failed')
+        for rule, _, summary in parts:
+            store.finish(rule,slot,status,summary)
+
+
 async def worker(store, account, send, paused, ready=lambda:True):
     store.recover(account)
     while True:
+        digests, now = {}, datetime.now(timezone.utc)  # one clock per pass keeps same-time digests together
         if ready() and not paused():
             for rule in store.rules(account):
-                for slot in store.due(rule,datetime.now(timezone.utc)):
+                for slot in store.due(rule,now):
                     if not ready() or paused() or not store.claim(rule,slot):
                         continue
                     try:
-                        result = await report(store,rule,store.evidence(rule,slot))
-                        if result.text == 'SKIP' or not any(r['id']==rule['id'] for r in store.rules(account)) or paused():
-                            store.finish(rule,slot,'skipped','')
-                            continue
-                        if json.loads(rule['times']):
-                            result.text = slot + '\n' + result.text
-                        store.finish(rule,slot,'delivering',result.text)
-                        await deliver(rule,slot,result,send)
-                        store.finish(rule,slot,'done',result.text)
+                        part = await run_rule(store,account,rule,slot,send,paused)
+                        if part:
+                            digests.setdefault(slot,[]).append((rule,*part))
                     except Exception as error:
                         store.finish(rule,slot,'failed',type(error).__name__)
                         try:
                             await send(None,f"Qoida {rule['id']} bajarilmadi ({slot}, {type(error).__name__}).")
                         except Exception:
                             LOG.exception('Rule failure notification failed')
+        await send_digests(store,account,digests,send,paused)
         await asyncio.sleep(3)
 
 
@@ -265,6 +323,7 @@ def create_linked_rule(args):
     from .desktop_accounts import google_record
     account = args['account']
     chat = int(args['chat'])
+    bot = group = {}
     if account.startswith('bot:'):
         bot = record()
         if account != f"bot:{bot.get('bot_id')}" or str(chat) not in bot.get('group_titles',{}):
@@ -280,6 +339,9 @@ def create_linked_rule(args):
     else:
         raise ValueError('Avval Telegram akkauntini ulang.')
     destination = args.get('destination','owner')
+    if destination == 'digest':
+        title = bot['group_titles'][str(chat)] if account.startswith('bot:') else group.get('title')
+        destination = 'digest:' + ' '.join(str(title or chat).split())[:100]
     if destination.startswith('sheets:') and 'sheets' not in google_record().get('services',[]):
         raise ValueError('Google hisobini Sheets yozish ruxsati bilan ulang.')
     return {'id':Workflows().create(account,chat,args['instruction'],args.get('times',[]),
