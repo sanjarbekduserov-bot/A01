@@ -5,6 +5,7 @@ from personal_agent import onboarding
 UZ_SKILLS = {
     "uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill",
     "uz-hisob-faktura", "uz-savdo-hisoboti", "uz-telegram-post", "uz-shartnoma", "uz-disk-tozalash", "uz-dasturchi", "uz-buxgalter",
+    "uz-firma-yordamchi",
 }
 
 
@@ -34,3 +35,16 @@ def test_accountant_skill_reads_law_live_and_sets_a_monthly_calendar(tmp_path, m
     assert "A01-CLI law read -4674902" in body
     assert "A01-CLI bank read FILE" in body and "A01-CLI memory watch-folder PATH" in body
     assert body.count("A01-CLI telegram schedule --kind task --repeat monthly") == 3
+
+
+def test_company_setup_skill_saves_a_profile_and_schedules_only_approved_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(onboarding, "HERMES_HOME", tmp_path)
+    monkeypatch.setattr(onboarding, "command_prefix", lambda: "A01-CLI")
+    onboarding.install_bundled_skills("uz_skills")
+    body = (tmp_path / "skills" / "uz-firma-yordamchi" / "SKILL.md").read_text(encoding="utf-8")
+    assert "A01-CLI memory ingest-text --title \"Korxona profili\"" in body
+    assert "only the ones the owner accepts" in body
+    # Every skill the sector table names must ship with A01.
+    shipped = UZ_SKILLS | {"instagram-smm"}
+    named = set(re.findall(r"\b(?:uz|instagram)-[a-z-]+", body.split("## 2.")[1].split("## 3.")[0]))
+    assert named <= shipped
