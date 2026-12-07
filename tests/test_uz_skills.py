@@ -5,7 +5,7 @@ from personal_agent import onboarding
 UZ_SKILLS = {
     "uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill",
     "uz-hisob-faktura", "uz-savdo-hisoboti", "uz-telegram-post", "uz-shartnoma", "uz-disk-tozalash", "uz-dasturchi", "uz-buxgalter",
-    "uz-firma-yordamchi", "uz-smeta",
+    "uz-firma-yordamchi", "uz-smeta", "uz-tender",
 }
 
 
@@ -71,4 +71,15 @@ def test_estimate_requests_point_the_agent_at_the_estimate_skill():
 
     assert "uz-smeta" in skill_hint("Chilonzordagi kvartiraga smeta va tijorat taklifi qilib ber")
     assert "uz-smeta" in skill_hint("Сделай смету по ремонту")
+    assert "uz-tender" in skill_hint("Beton bo'yicha yangi tenderlar bormi?")
     assert skill_hint("Ertangi uchrashuvni eslat") == ""
+
+
+def test_tender_skill_searches_the_exchange_and_never_submits(tmp_path, monkeypatch):
+    monkeypatch.setattr(onboarding, "HERMES_HOME", tmp_path)
+    monkeypatch.setattr(onboarding, "command_prefix", lambda: "A01-CLI")
+    onboarding.install_bundled_skills("uz_skills")
+    body = (tmp_path / "skills" / "uz-tender" / "SKILL.md").read_text(encoding="utf-8")
+    assert 'A01-CLI tenders search --words "beton,kran" --new' in body
+    assert "A01-CLI telegram schedule --kind task --repeat daily" in body and "only if the owner agrees" in body
+    assert "never ask for the ERI password" in body
