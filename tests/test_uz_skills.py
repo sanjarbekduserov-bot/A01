@@ -5,7 +5,7 @@ from personal_agent import onboarding
 UZ_SKILLS = {
     "uz-kunlik-brifing", "uz-rasmiy-hujjat", "uz-yigilish-bayonnomasi", "uz-lotin-kirill",
     "uz-hisob-faktura", "uz-savdo-hisoboti", "uz-telegram-post", "uz-shartnoma", "uz-disk-tozalash", "uz-dasturchi", "uz-buxgalter",
-    "uz-firma-yordamchi",
+    "uz-firma-yordamchi", "uz-smeta",
 }
 
 
@@ -50,3 +50,24 @@ def test_company_setup_skill_saves_a_profile_and_schedules_only_approved_jobs(tm
     shipped = UZ_SKILLS | {"instagram-smm"}
     named = set(re.findall(r"\b(?:uz|instagram)-[a-z-]+", body.split("## 2.")[1].split("## 3.")[0]))
     assert named <= shipped
+
+
+def test_voice_estimate_skill_never_invents_numbers_and_sends_only_on_approval(tmp_path, monkeypatch):
+    monkeypatch.setattr(onboarding, "HERMES_HOME", tmp_path)
+    monkeypatch.setattr(onboarding, "command_prefix", lambda: "A01-CLI")
+    onboarding.install_bundled_skills("uz_skills")
+    body = (tmp_path / "skills" / "uz-smeta" / "SKILL.md").read_text(encoding="utf-8")
+    assert "A01-CLI memory search" in body and "A01-CLI memory ingest FILE" in body
+    assert "narx kerak" in body and "hajm kerak" in body and "[____]" in body
+    assert "never fill in a warranty period" in body
+    assert "A01-CLI telegram send-file --chat ID --path FILE" in body and "only after the owner" in body
+    firm = (tmp_path / "skills" / "uz-firma-yordamchi" / "SKILL.md").read_text(encoding="utf-8")
+    assert "uz-smeta" in firm.split("## 2.")[1].split("## 3.")[0]
+
+
+def test_estimate_requests_point_the_agent_at_the_estimate_skill():
+    from personal_agent.hermes_tasks import skill_hint
+
+    assert "uz-smeta" in skill_hint("Chilonzordagi kvartiraga smeta va tijorat taklifi qilib ber")
+    assert "uz-smeta" in skill_hint("Сделай смету по ремонту")
+    assert skill_hint("Ertangi uchrashuvni eslat") == ""

@@ -157,6 +157,17 @@ def parse_result(stdout):
     return next((e for e in reversed(events) if e.get('type')=='result'),None)
 
 
+# Hermes picks skills on its own and sometimes skips one whose rules matter (an estimate with invented numbers).
+SKILL_TRIGGERS = {'uz-smeta': ('smeta', 'смет', 'tijorat taklif', 'коммерческое предложение')}
+
+
+def skill_hint(task):
+    words = task.casefold()
+    names = [name for name, triggers in SKILL_TRIGGERS.items() if any(t in words for t in triggers)]
+    return ''.join(f"\nThis request matches the {name} skill: load it with skill_view first and follow it exactly."
+                   for name in names)
+
+
 async def run_task(task,session_key='owner',*,learn=True,source_trust='owner',project=None,delegation=None,
                    telegram_transport=None,model=None, attachments=(), api=None, auto_deliver=False,
                    timeout=None, reasoning='low'):
@@ -323,6 +334,7 @@ async def _run_task(task,session_key,*,learn,source_trust,project=None,delegatio
         if attachments:
             prompt += ("\nAttached input file paths, to use only as evidence or edit sources: "
                        + json.dumps([str(path) for path in attachments], ensure_ascii=False))
+        prompt += skill_hint(task)
     try:
         try:
             process=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,

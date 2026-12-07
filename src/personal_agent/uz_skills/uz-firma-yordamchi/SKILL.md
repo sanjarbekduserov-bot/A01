@@ -27,7 +27,7 @@ Tell the owner which skills you will use and one example task for each:
 |---|---|
 | Every company | uz-kunlik-brifing, uz-buxgalter, uz-rasmiy-hujjat, uz-yigilish-bayonnomasi |
 | Trade, shop, marketplace | uz-savdo-hisoboti, uz-hisob-faktura, uz-telegram-post, instagram-smm |
-| Construction, repair, production | uz-shartnoma, uz-hisob-faktura, uz-savdo-hisoboti |
+| Construction, repair, production | uz-smeta, uz-shartnoma, uz-hisob-faktura, uz-savdo-hisoboti |
 | Services (clinic, school, salon) | uz-telegram-post, instagram-smm, uz-shartnoma |
 
 When a needed connector or skill is missing, name it and say what the owner must connect; do not stop silently.
