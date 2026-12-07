@@ -21,7 +21,7 @@ Bu yo'riqnoma A01'ni firmaga "AI xodim" sifatida o'rnatadigan odam uchun. Firma 
 
 ## A. Firmaning kompyuteriga
 
-1. O'rnatuvchini o'z nusxangizdan quring: `python scripts/build_desktop.py` (Windows uchun NSIS kerak). Natija: `A01-Setup.exe` yoki `A01-macOS.dmg`. Fayl SHA256 qiymatini yozib qo'ying va firmaga bering.
+1. O'rnatuvchini o'z nusxangizdan quring. Windows: [NSIS](https://nsis.sourceforge.io) o'rnating, keyin PowerShell'da `$env:NSIS_COMPILER="C:\Program Files (x86)\NSIS\makensis.exe"; .venv\Scripts\python.exe scripts\build_desktop.py`. Natija `dist/` papkasida: `A01-Setup.exe` (Windows) va `A01-macOS.zip`. Fayl SHA256 qiymatini yozib qo'ying va firmaga bering.
 2. O'rnating va **Sozlashni boshlash** tugmasini bosing.
 3. **AI hisobi**: rahbarning o'zi ChatGPT yoki Claude hisobiga kiradi. Parolni siz kiritmang.
 4. **Telegram**: rahbar o'z akkaunti yoki botini ulaydi, kodni o'zi kiritadi.
