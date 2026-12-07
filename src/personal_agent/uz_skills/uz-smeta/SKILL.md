@@ -38,28 +38,40 @@ be used only when the owner allows it, marked "taxminiy — <sayt>, <sana>".
 
 ## 4. Files
 
-Build them with the a01-office tools: openpyxl for XLSX, python-docx for DOCX. Reopen each file and check the numbers.
+**Smeta (XLSX).** Never build it by hand. Write the lines to a JSON file and run the A01 command; it computes every
+sum, the section subtotals and the total itself and writes them as plain numbers (not an Excel formula), so phone and
+Telegram viewers show them:
 
-- `smeta-<obyekt>-<sana>.xlsx`, sheet **Smeta**: №, bo'lim, nomi, turi (ish/material), birlik, miqdor, narx, summa,
-  manba (gapdan), narx manbasi. Section subtotals and a grand total; money format `#,##0`; header frozen. Sheet
-  **Tekshirish kerak**: every "hajm kerak", "narx kerak", "hisoblangan" and "taxminiy" line.
-- `KP-<obyekt>-<sana>.docx`, one or two pages: company details, date and number (`KP-YYYYMMDD-01`), client, object,
-  a table by section (section, main works, sum), the total in figures and words, VAT status, terms (deadline,
-  advance, payment of the rest, who buys materials, warranty), validity as an end date ("YYYY-MM-DD gacha", the date
-  plus the validity days), signature line, "Ilova: smeta (xlsx)". A term the owner or the profile did not give is
-  written "kelishiladi": never fill in a warranty period, payment schedule or deadline yourself. Start from these
-  lines and change only the values the owner gave:
+```json
+{"object": "Chilonzor 9-kvartal", "client": "Akmal aka", "date": "2026-12-07", "note": "Narxlar QQSsiz",
+ "lines": [{"section": "Pol", "name": "Laminat yotqizish", "kind": "ish", "unit": "m²", "quantity": 48,
+            "price": 35000, "source": "pol 48 kvadrat", "price_source": "ro'yxat: P1", "flag": ""}]}
+```
 
-  ```text
-  Bajarish muddati: kelishiladi
-  To'lov: avans 30% (kelishiladi), qolgan qismi: kelishiladi
-  Materiallar: kelishiladi
-  Kafolat: kelishiladi
-  Taklif YYYY-MM-DD gacha amal qiladi
-  ``` If any line is estimated
-  or unpriced add: "Narx yakuniy hajm va narxlar tasdiqlangach aniqlashtiriladi."
+```text
+{{A01}} smeta xlsx --input lines.json --output smeta-<obyekt>-<sana>.xlsx
+```
 
-Check every line (quantity × price), each subtotal and the grand total twice.
+Use `null` for a quantity or price you do not have ("hajm kerak", "narx kerak"); put "hisoblangan" or "taxminiy" in
+`flag`. The command returns `total`, `sections`, `missing_quantity` and `missing_price`: use exactly these numbers in
+the KP and the report, never your own sums.
+
+**KP (DOCX)** with python-docx, one or two pages, `KP-<obyekt>-<sana>.docx`: company details, date and number
+(`KP-YYYYMMDD-01`), client, object, a table by section (section, main works, sum from `sections`), the total in figures
+and words, VAT status, terms, validity as an end date (the date plus the validity days), signature line,
+"Ilova: smeta (xlsx)". A term the owner or the profile did not give is written "kelishiladi":
+never fill in a warranty period, payment schedule or deadline yourself. Start from these lines and change only the values the owner gave:
+
+```text
+Bajarish muddati: kelishiladi
+To'lov: avans 30% (kelishiladi), qolgan qismi: kelishiladi
+Materiallar: kelishiladi
+Kafolat: kelishiladi
+Taklif YYYY-MM-DD gacha amal qiladi
+```
+
+If any line lacks a quantity or price, or is estimated, add: "Narx yakuniy hajm va narxlar tasdiqlangach
+aniqlashtiriladi." Reopen the KP and check that its total equals the command's `total`.
 
 ## 5. Report and sending
 

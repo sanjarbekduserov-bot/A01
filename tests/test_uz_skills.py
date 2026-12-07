@@ -60,6 +60,7 @@ def test_voice_estimate_skill_never_invents_numbers_and_sends_only_on_approval(t
     assert "A01-CLI memory search" in body and "A01-CLI memory ingest FILE" in body
     assert "narx kerak" in body and "hajm kerak" in body and "[____]" in body
     assert "never fill in a warranty period" in body
+    assert "A01-CLI smeta xlsx --input lines.json" in body and "not an Excel formula" in body
     assert "A01-CLI telegram send-file --chat ID --path FILE" in body and "only after the owner" in body
     firm = (tmp_path / "skills" / "uz-firma-yordamchi" / "SKILL.md").read_text(encoding="utf-8")
     assert "uz-smeta" in firm.split("## 2.")[1].split("## 3.")[0]
