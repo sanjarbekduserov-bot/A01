@@ -1,7 +1,7 @@
 """Reads the owner's own Uzum Market shop through the official Seller OpenAPI: stock running out and sales.
 
 Only read (GET) calls are made. The owner creates the API key in seller.uzum.uz → Settings → API keys and saves it
-with `a01 uzum token`; the key is never typed into chat. Competitor product pages are not read: uzum.uz robots.txt
+with `<A01 command> uzum token`; the key is never typed into chat. Competitor product pages are not read: uzum.uz robots.txt
 disallows /product/ and /category/.
 """
 import argparse
@@ -27,8 +27,9 @@ NOT_SOLD = {'CANCELED'}
 def get(path, params=None):
     token = configured_secret(TOKEN)
     if not token:
+        from .onboarding import command_prefix
         raise ValueError('Uzum API kaliti saqlanmagan. Egasi seller.uzum.uz → Sozlamalar → API kalitlari boʻlimida '
-                         'kalit yaratib, kompyuterda `a01 uzum token` buyrugʻi bilan oʻzi kiritsin.')
+                         f'kalit yaratib, kompyuterda `{command_prefix()} uzum token` buyrugʻi bilan oʻzi kiritsin.')
     url = API + path + ('?' + urllib.parse.urlencode(params, doseq=True) if params else '')
     request = urllib.request.Request(url, headers={'Authorization': token, 'Accept': 'application/json',
                                                    'User-Agent': 'A01'})
