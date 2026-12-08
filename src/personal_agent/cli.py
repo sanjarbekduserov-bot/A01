@@ -199,6 +199,9 @@ def main(argv=None):
         elif argv and argv[0]=='tenders':
             from .tenders import command
             result=command(argv[1:])
+        elif argv and argv[0]=='uzum':
+            from .uzum import command
+            result=command(argv[1:])
         elif argv and argv[0]=='smeta':
             from .smeta import command
             result=command(argv[1:])

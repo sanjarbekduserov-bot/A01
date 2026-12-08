@@ -159,7 +159,8 @@ def parse_result(stdout):
 
 # Hermes picks skills on its own and sometimes skips one whose rules matter (an estimate with invented numbers).
 SKILL_TRIGGERS = {'uz-smeta': ('smeta', 'смет', 'tijorat taklif', 'коммерческое предложение'),
-                  'uz-tender': ('tender', 'тендер', 'davlat xarid', 'госзакуп')}
+                  'uz-tender': ('tender', 'тендер', 'davlat xarid', 'госзакуп'),
+                  'uz-uzum': ('uzum', 'узум')}
 
 
 def skill_hint(task):
